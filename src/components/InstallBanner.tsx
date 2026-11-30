@@ -22,13 +22,10 @@ export function InstallBanner() {
 
   if (!show) return null;
   return (
-    <div className="mx-4 mb-4 flex items-start gap-3 rounded-2xl border border-line bg-card p-3 text-[14px]">
-      <div className="flex-1">
-        <p className="font-semibold">Install NomadLedger for offline use</p>
-        <p className="text-muted">
-          {ios
-            ? "Tap the Share button in Safari, then Add to Home Screen. Open it from there so your trips stay on this phone."
-            : "Install it so it opens like an app and keeps working with no signal."}
+    <div className="mx-4 mb-3 flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-2 text-[13px]">
+      <div className="min-w-0 flex-1">
+        <p><span className="font-semibold">Works offline once installed.</span>{" "}
+          <span className="text-muted">{ios ? "Share → Add to Home Screen, then open it from there." : "Install it to use it with no signal."}</span>
         </p>
         {deferred ? (
           <button className="btn btn-primary mt-2 min-h-[38px] text-[14px]" onClick={() => { void deferred.prompt(); setDeferred(null); }}>Install</button>

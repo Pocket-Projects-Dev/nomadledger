@@ -24,6 +24,7 @@ export const TripDataSchema = z.object({
   simplifyDebts: z.boolean(),
   shareToken: uuid.nullable(),
   budget: intString.nullable().optional(),
+  closedAt: z.string().max(40).nullable().optional(),
 });
 
 export const MemberDataSchema = z.object({

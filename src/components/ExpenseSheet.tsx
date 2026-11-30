@@ -13,7 +13,8 @@ import { convertMinor, formatMoney, normaliseRate, parseAmount, rateFromAmounts,
 import { describeExpenseChange } from "@/lib/ledger/history";
 import { walletState } from "@/lib/ledger/wallets";
 import type { LocalTopup, LocalWallet } from "@/lib/local/types";
-import { CreditCard } from "lucide-react";
+import { CreditCard, ListChecks } from "lucide-react";
+import { ItemsEditor } from "./ItemsEditor";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
 import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { CATEGORIES, categoryOf } from "./categories";
@@ -49,6 +50,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   const [charged, setCharged] = useState("");
   const [notes, setNotes] = useState("");
   const [showSplit, setShowSplit] = useState(false);
+  const [showItems, setShowItems] = useState(false);
   const [showCurrency, setShowCurrency] = useState(false);
   const [saving, submit] = useSubmit();
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -57,6 +59,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   // Reset whenever the sheet opens, using the expense being edited or smart defaults from the last one.
   useEffect(() => {
     if (!open) return;
+    setShowItems(false);
     const ids = members.map((m) => m.id);
     if (expense) {
       setAmountStr(trimZeros(toDecimalString(BigInt(expense.originalAmount), expense.originalCurrency)));
@@ -321,6 +324,20 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
         ))}
       </div>
 
+      {showItems ? (
+        <ItemsEditor members={members.filter((m) => !m.deleted)} currency={currency} onCancel={() => setShowItems(false)}
+          onApply={(total, byMember) => {
+            setAmountStr(trimZeros(toDecimalString(total, currency)));
+            setMode("exact");
+            setExact(Object.fromEntries(Object.entries(byMember).map(([id, v]) => [id, trimZeros(toDecimalString(v, currency))])));
+            setShowItems(false);
+            setShowSplit(true);
+          }} />
+      ) : (
+        <button type="button" className="mb-2 flex w-full items-center gap-2 rounded-xl border border-dashed border-line px-3 py-2 text-left text-[14px] text-brand" onClick={() => setShowItems(true)}>
+          <ListChecks size={16} /> Split by items (who had what)
+        </button>
+      )}
       <button type="button" className="mb-2 flex w-full items-center justify-between rounded-xl border border-line px-3 py-2.5 text-left" onClick={() => setShowSplit((v) => !v)} aria-expanded={showSplit}>
         <span>
           <span className="block text-[13px] text-muted">Split</span>

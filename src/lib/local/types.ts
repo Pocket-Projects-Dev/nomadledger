@@ -11,6 +11,8 @@ export type LocalTrip = {
   shareToken: string | null;
   /** Optional spending budget for the whole trip, in base-currency minor units. */
   budget?: string | null;
+  /** Set when the trip is closed and settling up; cleared when reopened. */
+  closedAt?: string | null;
   version: number; // last version the server confirmed (0 = never synced)
   deleted: boolean;
   updatedAt: string;

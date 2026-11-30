@@ -24,7 +24,11 @@
 | 2026-11-30 | Friends' "I've paid" are claims the owner confirms, inserted only by the server after validation | Closes the settle-up loop without friend accounts and without friends ever writing money |
 | 2026-11-30 | Keep-alive via a scheduled GitHub Action calling /api/ping | Free, no new service; stops the free database pausing mid-trip |
 | 2026-11-30 | Backups are a JSON file the owner keeps; restore re-sends everything and lets the server reconcile | Protects against losing both the phone and the free-tier database, with no silent overwrites |
-| 2026-11-30 | Multiple payers / itemised splits and receipt photos deferred to their own release | They change the split model or add file storage; each deserves its own tested release |
+| 2026-11-30 | Several payers on one expense and receipt photos deferred to their own release | Several payers changes how the ledger posts; photos add file storage. Both deserve their own tested release |
+| 2026-11-30 | Split by items is a form on top of exact amounts | Covers "who had what" bills without changing the ledger or the sync contract |
+| 2026-11-30 | Quick add and statement import are fixed-grammar parsers on the phone | Offline, free, predictable; you always see what was understood before it's saved |
+| 2026-11-30 | Closing a trip is a synced flag (trips.closed_at); leftover conversion loss is an ordinary shared expense | Nothing new for the ledger; the close is reversible |
+| 2026-11-30 | Trip Wrapped shows totals only | Safe to post publicly; nobody's debts in a picture |
 | 2026-11-30 | Shared card = a holder plus top-ups. A friend's top-up posts like a payment to the holder; card spends are expenses paid by the holder | Pooled money without changing the split model; leftover card money is simply with the holder, so normal settle-up covers it |
 | 2026-11-30 | Card spends in the card's currency default to the load rate worked out from top-ups | That's what the money actually cost; the official rate is still kept to show the markup |
 | 2026-11-30 | Card holder and currency are fixed once it has top-ups (enforced on the server) | Changing them later would silently change the meaning of every top-up |

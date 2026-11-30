@@ -16,7 +16,11 @@ import { PeoplePanel } from "./PeoplePanel";
 import { InsightsPanel } from "./InsightsPanel";
 import { CardPanel } from "./CardPanel";
 import { topupTransfers, walletState } from "@/lib/ledger/wallets";
-import { CreditCard } from "lucide-react";
+import { CreditCard, FileInput, Image as ImageIcon, Lock, MoreHorizontal, Unlock } from "lucide-react";
+import { QuickAdd } from "./QuickAdd";
+import { CloseTripSheet, SettleBoard } from "./CloseTrip";
+import { ImportSheet } from "./ImportSheet";
+import { SummarySheet } from "./SummarySheet";
 import { CATEGORIES, categoryOf } from "./categories";
 import { navigate } from "./nav";
 
@@ -47,6 +51,7 @@ export function TripView({ tripId }: { tripId: string }) {
   const [tab, setTab] = useState<Tab>("expenses");
   const [editing, setEditing] = useState<LocalExpense | null | undefined>(undefined); // undefined = closed, null = new
   const [editTrip, setEditTrip] = useState(false);
+  const [sheet, setSheet] = useState<null | "menu" | "close" | "import" | "wrapped">(null);
   const [celebrate, setCelebrate] = useState(false);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState<string | null>(null);
@@ -130,8 +135,8 @@ export function TripView({ tripId }: { tripId: string }) {
         <h1 className="display min-w-0 flex-1 truncate text-[22px] font-extrabold">
           <span aria-hidden className="mr-1.5">{trip.emoji}</span>{trip.name}
         </h1>
-        <button className="grid size-9 place-items-center rounded-full border border-line bg-card" onClick={() => setEditTrip(true)} aria-label="Edit trip">
-          <Pencil size={16} />
+        <button className="grid size-9 place-items-center rounded-full border border-line bg-card" onClick={() => setSheet("menu")} aria-label="Trip options">
+          <MoreHorizontal size={18} />
         </button>
       </div>
 
@@ -139,7 +144,7 @@ export function TripView({ tripId }: { tripId: string }) {
         <div className="pass-main">
           <p className="pass-kicker">{s.ownerBalance > 0n ? "You're owed" : s.ownerBalance < 0n ? "You owe" : "All square"}</p>
           <RollingMoney minor={s.ownerBalance < 0n ? -s.ownerBalance : s.ownerBalance} currency={trip.baseCurrency} className={`pass-amount block ${amountSizeClass(s.ownerBalance, trip.baseCurrency)}`} />
-          <p className="pass-kicker mt-2">{dateRange(trip)}</p>
+          <p className="pass-kicker mt-2">{trip.closedAt ? "Closed · settling up" : dateRange(trip)}</p>
         </div>
         <div className="pass-stub">
           <span className="pass-kicker">Spent</span>
@@ -165,6 +170,19 @@ export function TripView({ tripId }: { tripId: string }) {
 
       {tab === "expenses" ? (
         <>
+          {trip.closedAt ? <SettleBoard trip={trip} members={data.members} summary={s} claims={toConfirm} /> : (
+            <QuickAdd trip={trip} members={members} wallets={liveWallets} topups={data.topups} expenses={data.expenses} lastCurrency={live[0]?.originalCurrency} />
+          )}
+          {!trip.closedAt && (members.length <= 1 || live.length === 0) ? (
+            <section className="card mb-4 p-4" aria-label="Getting started">
+              <p className="mb-2 font-semibold">Set up {trip.name}</p>
+              <ol className="space-y-2 text-[14px]">
+                <li><button className={members.length > 1 ? "text-muted line-through" : "text-brand"} onClick={() => setTab("people")}>1. Add the people coming</button></li>
+                <li><button className={liveWallets.length ? "text-muted line-through" : "text-brand"} onClick={() => setTab("balances")}>2. Pooling money on a card? Set it up</button></li>
+                <li className={live.length ? "text-muted line-through" : ""}>3. Log the first expense: type <em>dinner 2400 all</em> above, or tap +</li>
+              </ol>
+            </section>
+          ) : null}
           {liveWallets.map((w) => {
             const st = walletState(w, data.topups, data.expenses, trip.baseCurrency);
             return (
@@ -245,7 +263,13 @@ export function TripView({ tripId }: { tripId: string }) {
         <PeoplePanel trip={trip} members={members} balances={s.balances} pending={data.pending} />
       )}
 
-      <button className="fab" aria-label="Add expense" onClick={() => { haptic(); setEditing(null); }}>
+      <button className="fab" aria-label="Add expense" onClick={() => {
+        if (trip.closedAt) {
+          if (window.confirm("This trip is closed. Reopen it to add expenses?")) void updateTrip(trip.id, { closedAt: null });
+          return;
+        }
+        haptic(); setEditing(null);
+      }}>
         <Plus size={28} strokeWidth={2.4} />
       </button>
 
@@ -262,7 +286,31 @@ export function TripView({ tripId }: { tripId: string }) {
         expenses={data.expenses}
       />
       <EditTripSheet open={editTrip} onClose={() => setEditTrip(false)} trip={trip} hasExpenses={live.length > 0} />
+      <Sheet open={sheet === "menu"} onClose={() => setSheet(null)} title={trip.name}>
+        <div className="space-y-2">
+          <MenuButton icon={<Pencil size={18} />} label="Edit trip" hint="Name, dates, budget" onClick={() => { setSheet(null); setEditTrip(true); }} />
+          <MenuButton icon={<FileInput size={18} />} label="Import from a statement" hint="Paste card or bank transactions" onClick={() => setSheet("import")} />
+          <MenuButton icon={<ImageIcon size={18} />} label="Trip Wrapped" hint="A shareable picture of the trip" onClick={() => setSheet("wrapped")} />
+          {trip.closedAt ? (
+            <MenuButton icon={<Unlock size={18} />} label="Reopen the trip" hint="Add or change expenses again" onClick={() => { void updateTrip(trip.id, { closedAt: null }); setSheet(null); toast("Trip reopened"); }} />
+          ) : (
+            <MenuButton icon={<Lock size={18} />} label="Close the trip" hint="Settle up and send everyone their amount" onClick={() => setSheet("close")} />
+          )}
+        </div>
+      </Sheet>
+      <CloseTripSheet open={sheet === "close"} onClose={() => setSheet(null)} trip={trip} members={members} wallets={data.wallets} topups={data.topups} expenses={data.expenses} summary={s} />
+      <ImportSheet open={sheet === "import"} onClose={() => setSheet(null)} trip={trip} members={members} wallets={liveWallets} topups={data.topups} expenses={data.expenses} />
+      <SummarySheet open={sheet === "wrapped"} onClose={() => setSheet(null)} trip={trip} members={data.members} expenses={data.expenses} summary={s} />
     </main>
+  );
+}
+
+function MenuButton({ icon, label, hint, onClick }: { icon: React.ReactNode; label: string; hint: string; onClick: () => void }) {
+  return (
+    <button className="flex w-full items-center gap-3 rounded-xl border border-line bg-card p-3 text-left" onClick={onClick}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-brand">{icon}</span>
+      <span><span className="block font-semibold">{label}</span><span className="block text-[13px] text-muted">{hint}</span></span>
+    </button>
   );
 }
 
@@ -355,7 +403,7 @@ function SwipeRow({ expense: e, trip, unsynced, payer, onOpen }: {
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onOpen(); } }}
         aria-label={`${e.title}, ${spokenMoney(e.originalAmount, e.originalCurrency)}, paid by ${payer}${unsynced ? ", not synced yet" : ""}`}
       >
-        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><cat.Icon size={18} /></span>
+        <span className={`cat-badge cat-${e.category} grid size-10 shrink-0 place-items-center rounded-xl`}><cat.Icon size={18} /></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">{e.title}</span>
           <span className="block truncate text-[13px] text-muted">

@@ -10,6 +10,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - A personal pay page for every friend, WhatsApp reminders, and a spreadsheet export
 - Friends mark "I've paid" from their page and you confirm it in one tap
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
+- Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
 - Your own backup file, and a free keep-alive so the database never pauses mid-trip
 
 **To deploy, follow [SETUP_GUIDE.md](SETUP_GUIDE.md).** No terminal needed.

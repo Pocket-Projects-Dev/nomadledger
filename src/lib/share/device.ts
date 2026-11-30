@@ -42,3 +42,22 @@ export async function saveTextFile(name: string, text: string, mime: string): Pr
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** Save or share an image or other binary file (the end-of-trip card). */
+export async function saveBlob(name: string, blob: Blob): Promise<"shared" | "saved"> {
+  const file = new File([blob], name, { type: blob.type });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return "shared";
+    }
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return "shared";
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return "saved";
+}

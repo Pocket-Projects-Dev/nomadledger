@@ -35,6 +35,7 @@ const notifyWrite = () => {
 const tripData = (t: LocalTrip) => ({
   name: t.name, emoji: t.emoji, baseCurrency: t.baseCurrency, startDate: t.startDate,
   endDate: t.endDate, simplifyDebts: t.simplifyDebts, shareToken: t.shareToken, budget: t.budget ?? null,
+  closedAt: t.closedAt ?? null,
 });
 const memberData = (m: LocalMember) => ({ tripId: m.tripId, displayName: m.displayName, upiId: m.upiId, isOwner: m.isOwner });
 const expenseData = (e: LocalExpense) => ({

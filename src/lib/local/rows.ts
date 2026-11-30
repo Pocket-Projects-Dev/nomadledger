@@ -26,6 +26,7 @@ export function tripFromRow(r: Record<string, unknown>): LocalTrip {
     simplifyDebts: Boolean(r.simplify_debts),
     shareToken: s(r.share_token),
     budget: r.budget === null || r.budget === undefined ? null : amt(r.budget),
+    closedAt: s(r.closed_at),
     version: num(r.version),
     deleted: Boolean(r.deleted),
     updatedAt: str(r.updated_at),

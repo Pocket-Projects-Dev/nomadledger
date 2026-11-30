@@ -1,5 +1,29 @@
 # Changelog
 
+## v5 · 30 Nov 2026 · "Boosted"
+
+**Run first:** `database/migrations/007_close_trip.sql` in Supabase, then `database/health/health_check.sql` (expect "version 7" and no FAIL).
+**Files to delete by hand:** none.
+
+### New
+- **Quick add.** A box at the top of Expenses takes one line: `dinner 2400 all`, `ferry $30 card`, `taxi 600 bala chitra paid by dev`, `hotel 1.5k`. It shows what it understood before you add it, adds instantly with Undo, works offline, and costs nothing (no AI). A foreign currency is highlighted so it can't slip through.
+- **Close the trip** (trip menu, top right). Closing:
+  - stops new expenses;
+  - shares leftover card money that was converted back at a loss;
+  - sends everyone their amounts in one go;
+  - turns the trip into a **settle-up board** showing who has paid, who says they've paid, and who needs a nudge (after 3 days, then weekly).
+  Reopen any time.
+- **Import from a statement** (trip menu). Paste transactions from your card app, bank statement or a CSV. It finds dates, amounts and descriptions and guesses categories. Loads, refunds and anything already logged start unticked. Card spends use your load rate. Nothing leaves the phone.
+- **Trip Wrapped** (trip menu). A shareable picture of the trip: total, per person, top category, biggest day and splurge, forex lost. Totals only, no names or debts.
+- **Split by items.** In the expense form, list what each person had. Tax, tip or service is shared in proportion, and it's saved as exact amounts that always add up.
+
+### UI and UX
+- Category colours on every expense, so the list scans at a glance.
+- A setup checklist on new trips: add people, set up a card, log the first expense.
+- The trip menu replaces the edit button: Edit, Import, Trip Wrapped, Close or Reopen.
+- The install prompt is one compact line.
+- Closed trips say "Closed · settling up" on the trip card, and + asks before reopening.
+
 ## v4 · 30 Nov 2026
 
 **Run first:** `database/migrations/006_shared_cards.sql` in Supabase, then `database/health/health_check.sql` (expect "version 6" and no FAIL).
