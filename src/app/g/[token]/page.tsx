@@ -5,24 +5,30 @@ import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@
 import { summarise } from "@/lib/ledger/summary";
 import { formatMoney, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
+import { upiNote } from "@/lib/share/messages";
+import type { LocalMember } from "@/lib/local/types";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Trip balances · NomadLedger", robots: { index: false, follow: false } };
 
-export default async function GuestPage({ params }: { params: Promise<{ token: string }> }) {
+const UUID = /^[0-9a-f-]{36}$/i;
+
+export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string }> }) {
   const { token } = await params;
-  if (!/^[0-9a-f-]{36}$/i.test(token)) return <Message title="Link not found" body="Check the link, or ask the trip owner for a new one." />;
+  const { p } = await searchParams;
+  if (!UUID.test(token)) return <Message title="Link not found" body="Check the link, or ask the trip owner for a new one." />;
 
   const admin = getAdminSupabase();
   if (!admin) return <Message title="Sharing isn't set up yet" body="The trip owner needs to add SUPABASE_SECRET_KEY in Vercel." />;
 
-  const { data: tripRow } = await admin.from("trips").select("*").eq("share_token", token).eq("deleted", false).maybeSingle();
+  const { data: tripRow, error: tripErr } = await admin.from("trips").select("*").eq("share_token", token).eq("deleted", false).maybeSingle();
+  if (tripErr) return <Message title="Can't load this trip right now" body="The server is having a moment. Try again in a minute." />;
   if (!tripRow) return <Message title="This link isn't active" body="It may have been turned off, or the trip hasn't synced yet. Ask the owner for a new link." />;
 
   const [{ data: m }, { data: e }, { data: s }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
-    admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
+    admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
   ]);
   const trip = tripFromRow(tripRow);
   const allMembers = (m ?? []).map(memberFromRow);
@@ -31,80 +37,141 @@ export default async function GuestPage({ params }: { params: Promise<{ token: s
   const settlements = (s ?? []).map(settlementFromRow);
   const sum = summarise(trip, allMembers, expenses, settlements);
   const name = (id: string) => allMembers.find((x) => x.id === id)?.displayName ?? "Someone";
+  const money = (v: bigint) => formatMoney(v, trip.baseCurrency);
+  const me: LocalMember | undefined = p && UUID.test(p) ? allMembers.find((x) => x.id === p) : undefined;
 
   const transfers = await Promise.all(
-    sum.transfers.map(async (t) => {
-      const to = allMembers.find((x) => x.id === t.to);
-      const link = trip.baseCurrency === "INR" && to?.upiId
-        ? buildUpiLink({ upiId: to.upiId, name: to.displayName, amount: toDecimalString(t.amount, "INR"), note: trip.name })
-        : null;
-      const qr = link ? await QRCode.toDataURL(link, { margin: 1, width: 200 }) : null;
-      return { ...t, link, qr, upiId: to?.upiId ?? null };
-    }),
+    sum.transfers
+      .filter((t) => !me || t.from === me.id || t.to === me.id)
+      .map(async (t) => {
+        const to = allMembers.find((x) => x.id === t.to);
+        const link = trip.baseCurrency === "INR" && to?.upiId
+          ? buildUpiLink({ upiId: to.upiId, name: to.displayName, amount: toDecimalString(t.amount, "INR"), note: upiNote(trip) })
+          : null;
+        const qr = link ? await QRCode.toDataURL(link, { margin: 1, width: 200 }) : null;
+        return { ...t, link, qr, upiId: to?.upiId ?? null };
+      }),
   );
+
+  const myBalance = me ? sum.balances[me.id] ?? 0n : 0n;
+  const myExpenses = me ? expenses.filter((x) => x.shares[me.id] || x.payerMemberId === me.id) : expenses;
+  const myPayments = me ? settlements.filter((x) => x.fromMemberId === me.id || x.toMemberId === me.id) : settlements;
+  const first = me?.displayName.split(/\s+/)[0];
+  const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
   return (
     <main className="mx-auto max-w-[560px] px-4 py-6">
       <section className="pass mb-5">
         <div className="pass-main">
-          <p className="pass-kicker">Shared trip</p>
-          <p className="pass-amount text-[30px]"><span aria-hidden>{trip.emoji} </span>{trip.name}</p>
+          <p className="pass-kicker">{trip.emoji} {trip.name}</p>
+          {me ? (
+            <>
+              <p className="pass-amount text-[34px]">{myBalance < 0n ? money(-myBalance) : myBalance > 0n ? money(myBalance) : "All square"}</p>
+              <p className="pass-kicker mt-1">{myBalance < 0n ? `${first}, this is what you owe` : myBalance > 0n ? `${first}, you're owed this` : `${first}, you're settled up`}</p>
+            </>
+          ) : (
+            <p className="pass-amount text-[30px]">Shared trip</p>
+          )}
         </div>
         <div className="pass-stub">
-          <span className="pass-kicker">Spent</span>
-          <span className="display num text-[17px] font-bold">{formatMoney(sum.totalSpent, trip.baseCurrency)}</span>
+          <span className="pass-kicker">Trip total</span>
+          <span className="display num text-[17px] font-bold">{money(sum.totalSpent)}</span>
         </div>
       </section>
 
-      <h2 className="display mb-2 text-[20px] font-bold">Who pays whom</h2>
+      {!me ? (
+        <section className="mb-6">
+          <p className="mb-2 text-[15px] font-semibold">Who are you? See just your share:</p>
+          <div className="flex flex-wrap gap-2">
+            {members.filter((x) => !x.isOwner).map((x) => (
+              <a key={x.id} className="chip" href={`?p=${x.id}`}>{x.displayName}</a>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <h2 className="display mb-2 text-[20px] font-bold">{me ? (transfers.length ? "To settle up" : "Nothing to pay") : "Who pays whom"}</h2>
       {transfers.length === 0 ? (
-        <p className="card p-4 text-muted">Everyone is square.</p>
+        <p className="card p-4 text-muted">{me ? "You don't owe anyone right now." : "Everyone is square."}</p>
       ) : (
         <ul className="space-y-3">
-          {transfers.map((t) => (
-            <li key={`${t.from}-${t.to}`} className="card p-4">
-              <p className="text-[16px]"><strong>{name(t.from)}</strong> pays <strong>{name(t.to)}</strong></p>
-              <p className="display num text-[26px] font-extrabold">{formatMoney(t.amount, trip.baseCurrency)}</p>
-              {t.link ? (
-                <div className="mt-3">
-                  <a className="btn btn-primary w-full" href={t.link}>Pay with UPI</a>
-                  {t.qr ? <img src={t.qr} alt={`UPI QR code to pay ${name(t.to)}`} width={170} height={170} className="mx-auto mt-3 rounded-lg bg-white p-2" /> : null}
-                  <p className="mt-2 text-center text-[12px] text-muted">UPI ID: {t.upiId}</p>
-                </div>
-              ) : null}
+          {transfers.map((t) => {
+            const youPay = me && t.from === me.id;
+            return (
+              <li key={`${t.from}-${t.to}`} className="card p-4">
+                <p className="text-[16px]">
+                  {me ? (youPay ? <>Pay <strong>{name(t.to)}</strong></> : <><strong>{name(t.from)}</strong> pays you</>) : <><strong>{name(t.from)}</strong> pays <strong>{name(t.to)}</strong></>}
+                </p>
+                <p className="display num text-[26px] font-extrabold">{money(t.amount)}</p>
+                {t.link && (!me || youPay) ? (
+                  <div className="mt-3">
+                    <a className="btn btn-primary w-full" href={t.link}>Pay {money(t.amount)} with UPI</a>
+                    {t.qr ? <img src={t.qr} alt={`UPI QR code to pay ${name(t.to)}`} width={170} height={170} className="mx-auto mt-3 rounded-lg bg-white p-2" /> : null}
+                    <p className="mt-2 text-center text-[12px] text-muted">UPI ID: {t.upiId}. On a computer, scan the code with your phone. Tell {name(t.to)} once it&apos;s paid.</p>
+                  </div>
+                ) : youPay && !t.link ? (
+                  <p className="mt-2 text-[13px] text-muted">{trip.baseCurrency === "INR" ? `${name(t.to)} hasn't added a UPI ID yet. Pay them directly.` : "Pay them directly; UPI works for rupee trips only."}</p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {myPayments.length > 0 ? (
+        <>
+          <h2 className="display mb-2 mt-8 text-[20px] font-bold">Payments so far</h2>
+          <ul className="card divide-y divide-[var(--border)]">
+            {myPayments.map((x) => (
+              <li key={x.id} className="flex justify-between gap-3 px-4 py-3 text-[14px]">
+                <span>{name(x.fromMemberId)} paid {name(x.toMemberId)} <span className="text-muted">· {day(x.localDate)}</span></span>
+                <span className="num shrink-0 font-semibold">{money(BigInt(x.amount))}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+
+      {!me ? (
+        <>
+          <h2 className="display mb-2 mt-8 text-[20px] font-bold">Balances</h2>
+          <ul className="card divide-y divide-[var(--border)]">
+            {members.map((x) => {
+              const v = sum.balances[x.id] ?? 0n;
+              return (
+                <li key={x.id} className="flex justify-between px-4 py-3">
+                  <a href={`?p=${x.id}`} className="underline-offset-2 hover:underline">{x.displayName}</a>
+                  <span className={`num font-semibold ${v > 0n ? "text-owed" : v < 0n ? "text-owe" : "text-muted"}`}>
+                    {v > 0n ? "is owed " : v < 0n ? "owes " : ""}{money(v < 0n ? -v : v)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : null}
+
+      <h2 className="display mb-2 mt-8 text-[20px] font-bold">{me ? "Your share of each expense" : "Expenses"}</h2>
+      {myExpenses.length === 0 ? <p className="card p-4 text-muted">No expenses yet.</p> : (
+        <ul className="space-y-2">
+          {myExpenses.map((x) => (
+            <li key={x.id} className="card flex justify-between gap-3 p-3 text-[14px]">
+              <span className="min-w-0">
+                <span className="block truncate font-semibold">{x.title}</span>
+                <span className="text-muted">{x.payerMemberId === me?.id ? "You" : name(x.payerMemberId)} paid {formatMoney(BigInt(x.originalAmount), x.originalCurrency)} · {day(x.localDate)}</span>
+              </span>
+              <span className="num shrink-0 text-right font-semibold">
+                {me ? (x.shares[me.id] ? money(BigInt(x.shares[me.id])) : "not in it") : formatMoney(BigInt(x.originalAmount), x.originalCurrency)}
+              </span>
             </li>
           ))}
         </ul>
       )}
 
-      <h2 className="display mb-2 mt-8 text-[20px] font-bold">Balances</h2>
-      <ul className="card divide-y divide-[var(--border)]">
-        {members.map((x) => {
-          const v = sum.balances[x.id] ?? 0n;
-          return (
-            <li key={x.id} className="flex justify-between px-4 py-3">
-              <span>{x.displayName}</span>
-              <span className={`num font-semibold ${v > 0n ? "text-owed" : v < 0n ? "text-owe" : "text-muted"}`}>
-                {v > 0n ? "is owed " : v < 0n ? "owes " : ""}{formatMoney(v < 0n ? -v : v, trip.baseCurrency)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-
-      <h2 className="display mb-2 mt-8 text-[20px] font-bold">Expenses</h2>
-      <ul className="space-y-2">
-        {expenses.map((x) => (
-          <li key={x.id} className="card flex justify-between gap-3 p-3 text-[14px]">
-            <span className="min-w-0">
-              <span className="block truncate font-semibold">{x.title}</span>
-              <span className="text-muted">{name(x.payerMemberId)} paid · {x.localDate}</span>
-            </span>
-            <span className="num shrink-0 font-semibold">{formatMoney(BigInt(x.originalAmount), x.originalCurrency)}</span>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-8 text-center text-[12px] text-muted">View only. Exchange rates: Frankfurter (frankfurter.dev).</p>
+      <p className="mt-8 text-center text-[12px] text-muted">
+        {me ? <><a className="text-brand" href="?">See the whole trip</a> · </> : null}
+        View only. Exchange rates: Frankfurter (frankfurter.dev).
+      </p>
     </main>
   );
 }

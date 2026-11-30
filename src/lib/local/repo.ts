@@ -1,9 +1,10 @@
 "use client";
-import { v7 as uuidv7 } from "uuid";
+import { v4 as uuidv4, v7 as uuidv7 } from "uuid";
 import { getDb, getMeta, setMeta } from "./db";
 import { coalesce, entityKeyOf, type OutboxRecord } from "../sync/outbox";
 import { computeExpense } from "../sync/compute";
 import { localFromRow } from "./rows";
+import { ensureRate } from "../fx/client";
 import type { SplitSpec } from "../ledger/split";
 import type { FxMethod, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types";
 
@@ -32,13 +33,13 @@ const notifyWrite = () => {
 
 const tripData = (t: LocalTrip) => ({
   name: t.name, emoji: t.emoji, baseCurrency: t.baseCurrency, startDate: t.startDate,
-  endDate: t.endDate, simplifyDebts: t.simplifyDebts, shareToken: t.shareToken,
+  endDate: t.endDate, simplifyDebts: t.simplifyDebts, shareToken: t.shareToken, budget: t.budget ?? null,
 });
 const memberData = (m: LocalMember) => ({ tripId: m.tripId, displayName: m.displayName, upiId: m.upiId, isOwner: m.isOwner });
 const expenseData = (e: LocalExpense) => ({
   tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
   originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
-  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, payerMemberId: e.payerMemberId,
+  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, payerMemberId: e.payerMemberId,
   split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
 });
 const settlementData = (s: LocalSettlement) => ({
@@ -92,14 +93,14 @@ export async function saveProfile(p: Profile): Promise<void> {
 /* ---------- trips ---------- */
 
 export async function createTrip(input: {
-  name: string; emoji: string; baseCurrency: string; startDate: string | null; endDate: string | null;
+  name: string; emoji: string; baseCurrency: string; startDate: string | null; endDate: string | null; budget?: string | null;
 }): Promise<string> {
   const profile = await getProfile();
   const now = stamp();
   const trip: LocalTrip = {
     id: uuidv7(), name: input.name.trim(), emoji: input.emoji, baseCurrency: input.baseCurrency,
     startDate: input.startDate, endDate: input.endDate, simplifyDebts: true, shareToken: null,
-    version: 0, deleted: false, updatedAt: now,
+    budget: input.budget ?? null, version: 0, deleted: false, updatedAt: now,
   };
   const owner: LocalMember = {
     id: uuidv7(), tripId: trip.id, displayName: profile.displayName || "You", upiId: profile.upiId,
@@ -119,7 +120,8 @@ export async function enableShare(tripId: string): Promise<string> {
   const t = await getDb().trips.get(tripId);
   if (!t) throw new Error("Trip not found");
   if (t.shareToken) return t.shareToken;
-  const token = uuidv7();
+  // Fully random (v4), unlike time-ordered ids: the link is the only thing protecting the view.
+  const token = uuidv4();
   await updateTrip(tripId, { shareToken: token });
   return token;
 }
@@ -138,6 +140,21 @@ export async function saveMember(input: { id?: string; tripId: string; displayNa
     : { id: uuidv7(), tripId: input.tripId, displayName: input.displayName.trim(), upiId: input.upiId, isOwner: false, version: 0, deleted: false, updatedAt: stamp() };
   await commit([{ entity: "member", row }]);
   return row.id;
+}
+
+/** Add several people at once ("Asha, Bala, Chitra"), skipping names already in the trip. */
+export async function addMembers(tripId: string, names: string[]): Promise<number> {
+  const db = getDb();
+  const existing = new Set((await db.members.where("tripId").equals(tripId).toArray()).filter((m) => !m.deleted).map((m) => m.displayName.trim().toLowerCase()));
+  const rows: LocalMember[] = [];
+  for (const raw of names) {
+    const name = raw.trim().slice(0, 60);
+    if (!name || existing.has(name.toLowerCase())) continue;
+    existing.add(name.toLowerCase());
+    rows.push({ id: uuidv7(), tripId, displayName: name, upiId: null, isOwner: false, version: 0, deleted: false, updatedAt: stamp() });
+  }
+  if (rows.length > 0) await commit(rows.map((row) => ({ entity: "member" as const, row })));
+  return rows.length;
 }
 
 export async function removeMember(id: string): Promise<void> {
@@ -159,6 +176,7 @@ export type ExpenseInput = {
   fxRate: string;
   fxRateDate: string | null;
   fxMethod: FxMethod;
+  fxRefRate?: string | null;
   payerMemberId: string;
   split: SplitSpec;
   notes: string | null;
@@ -187,6 +205,7 @@ export async function saveExpense(input: ExpenseInput): Promise<string> {
     fxRate,
     fxRateDate: input.originalCurrency === trip.baseCurrency ? null : input.fxRateDate,
     fxMethod,
+    fxRefRate: input.originalCurrency === trip.baseCurrency ? null : input.fxRefRate ?? null,
     baseAmount: computed.baseAmount,
     payerMemberId: input.payerMemberId,
     split: input.split,
@@ -213,8 +232,39 @@ export async function duplicateExpense(id: string): Promise<string | null> {
   return saveExpense({
     tripId: e.tripId, title: e.title, category: e.category, localDate: todayLocal(),
     originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
-    fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+    fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, payerMemberId: e.payerMemberId,
+    split: e.split, notes: e.notes,
   });
+}
+
+/**
+ * When back online: swap offline (provisional) rates for the official daily rate, and record the
+ * official rate next to rates you typed or derived from a card charge, so the markup can be shown.
+ * Only runs when you tap it, so balances never change underneath you.
+ */
+export async function refreshRates(tripId: string): Promise<{ updated: number; failed: number }> {
+  const db = getDb();
+  const trip = await db.trips.get(tripId);
+  if (!trip) return { updated: 0, failed: 0 };
+  const rows = (await db.expenses.where("tripId").equals(tripId).toArray()).filter(
+    (e) => !e.deleted && e.originalCurrency !== trip.baseCurrency && (e.fxMethod === "provisional" || (e.fxMethod === "manual" && !e.fxRefRate)),
+  );
+  let updated = 0;
+  let failed = 0;
+  for (const e of rows) {
+    const r = await ensureRate(e.originalCurrency, trip.baseCurrency, e.localDate);
+    if (!r || r.method !== "daily") { failed++; continue; }
+    const official = e.fxMethod === "provisional";
+    await saveExpense({
+      id: e.id, tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
+      originalAmount: e.originalAmount, originalCurrency: e.originalCurrency,
+      fxRate: official ? r.rate : e.fxRate, fxRateDate: official ? r.rateDate : e.fxRateDate,
+      fxMethod: official ? "daily" : "manual", fxRefRate: official ? null : r.rate,
+      payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+    });
+    updated++;
+  }
+  return { updated, failed };
 }
 
 /* ---------- settlements ---------- */
@@ -264,6 +314,14 @@ export async function resolveUseServer(entityKey: string): Promise<void> {
     await db.outbox.delete(entityKey);
     await db.conflicts.delete(entityKey);
   });
+}
+
+export async function retryAllRejected(): Promise<number> {
+  const db = getDb();
+  const rows = await db.outbox.where("status").equals("rejected").toArray();
+  await db.outbox.bulkPut(rows.map((r) => ({ ...r, status: "pending" as const, lastError: null, opId: uuidv7() })));
+  notifyWrite();
+  return rows.length;
 }
 
 export async function retryRejected(entityKey: string): Promise<void> {

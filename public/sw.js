@@ -1,5 +1,5 @@
 /* NomadLedger service worker — makes the app open and work with no network. */
-const VERSION = "nl-v1";
+const VERSION = "nl-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 const MAX_ENTRIES = 300;
 

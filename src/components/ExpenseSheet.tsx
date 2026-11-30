@@ -8,16 +8,24 @@ import { ensureRate, type RateResult } from "@/lib/fx/client";
 import { computeExpense } from "@/lib/sync/compute";
 import { validateSplit, type SplitSpec } from "@/lib/ledger/split";
 import { exponentOf, COMMON_CURRENCIES, isCurrencyCode } from "@/lib/money/currencies";
-import { formatMoney, normaliseRate, parseAmount, rateFromAmounts, toDecimalString } from "@/lib/money/money";
+import Decimal from "decimal.js";
+import { convertMinor, formatMoney, normaliseRate, parseAmount, rateFromAmounts, toDecimalString } from "@/lib/money/money";
+import { describeExpenseChange } from "@/lib/ledger/history";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
-import { Avatar, Money, Segmented, Sheet, haptic, toast } from "./ui";
+import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { CATEGORIES, categoryOf } from "./categories";
 
 type SplitMode = "equal" | "exact" | "percent" | "shares";
 
-export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpense }: {
-  open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[]; expense: LocalExpense | null; lastExpense: LocalExpense | null;
+export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMembers, expense, lastExpense }: {
+  open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; expense: LocalExpense | null; lastExpense: LocalExpense | null;
 }) {
+  // People removed from the trip still show up in old expenses that include them.
+  const members = useMemo(() => {
+    if (!expense) return liveMembers;
+    const inSplit = new Set([expense.payerMemberId, ...Object.keys(expense.shares)]);
+    return [...liveMembers, ...allMembers.filter((m) => m.deleted && inSplit.has(m.id))];
+  }, [liveMembers, allMembers, expense]);
   const owner = members.find((m) => m.isOwner) ?? members[0];
   const [amountStr, setAmountStr] = useState("");
   const [currency, setCurrency] = useState(trip.baseCurrency);
@@ -37,6 +45,7 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
   const [notes, setNotes] = useState("");
   const [showSplit, setShowSplit] = useState(false);
   const [showCurrency, setShowCurrency] = useState(false);
+  const [saving, submit] = useSubmit();
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const held = useRef(false);
 
@@ -124,9 +133,26 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
     } catch { return null; }
   }, [rate, original, splitProblem, payer, currency, trip.baseCurrency, spec]);
 
-  const canSave = original > 0n && !!rate && !splitProblem && !!payer && !!preview;
+  const rateTyped = rateOverride.trim() !== "";
+  const rateInvalid = rateTyped && rate === null;
 
-  async function save(addAnother: boolean) {
+  // The official daily rate, when known, sits next to a rate you typed or got from a card charge,
+  // so the card/forex markup can be shown now and in Insights.
+  const refRate: string | null = rate?.method === "manual"
+    ? (fx && fx.method === "daily" ? fx.rate : expense?.fxRefRate ?? null)
+    : null;
+  const markup = useMemo(() => {
+    if (!refRate || !rate || !preview || original <= 0n) return null;
+    try {
+      const atRef = convertMinor(original, currency, trip.baseCurrency, refRate);
+      const pct = new Decimal(rate.value).div(refRate).minus(1).mul(100).toDecimalPlaces(1).toNumber();
+      return { cost: BigInt(preview.baseAmount) - atRef, pct };
+    } catch { return null; }
+  }, [refRate, rate, preview, original, currency, trip.baseCurrency]);
+
+  const canSave = original > 0n && !!rate && !splitProblem && !!payer && !!preview && !saving;
+
+  const save = (addAnother: boolean) => submit(async () => {
     if (!canSave || !rate) return;
     await saveExpense({
       id: expense?.id,
@@ -139,18 +165,19 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
       fxRate: rate.value,
       fxRateDate: rate.date,
       fxMethod: rate.method,
+      fxRefRate: refRate,
       payerMemberId: payer,
       split: spec,
       notes: notes.trim() || null,
     });
     haptic(15);
-    toast(navigator.onLine ? "Saved" : "Saved on this device. It will sync when you're back online.");
+    toast(addAnother && !expense ? "Saved. Add the next one." : navigator.onLine ? "Saved" : "Saved on this device. It will sync when you're back online.");
     if (addAnother && !expense) {
       setAmountStr(""); setTitle(""); setNotes(""); setCharged(""); setRateOverride("");
     } else {
       onClose();
     }
-  }
+  });
 
   // Keypad (on-screen and physical keyboard).
   function press(k: string) {
@@ -180,7 +207,10 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
   }); // re-bind each render so save() sees current state
 
   const history = useLiveQuery(async () => (expense ? getDb().history.where("entityId").equals(expense.id).sortBy("version") : []), [expense?.id]);
-  const nameOf = (id: string) => members.find((m) => m.id === id)?.displayName ?? "Someone";
+  const nameOf = (id: string) => {
+    const m = allMembers.find((x) => x.id === id);
+    return m?.isOwner ? "You" : m?.displayName ?? "Someone";
+  };
 
   return (
     <Sheet
@@ -202,11 +232,11 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
     >
       {/* amount */}
       <div className="mb-3 flex items-end justify-between gap-3">
-        <button type="button" className="chip text-[15px] font-bold" onClick={() => setShowCurrency((v) => !v)} aria-expanded={showCurrency}>
+        <button type="button" className={`chip text-[15px] font-bold ${foreign ? "is-foreign" : ""}`} onClick={() => setShowCurrency((v) => !v)} aria-expanded={showCurrency} aria-label={`Currency: ${currency}. Change`}>
           {currency}
         </button>
         <p className="display num min-w-0 flex-1 truncate text-right text-[44px] font-extrabold leading-none" aria-live="polite">
-          {amountStr || <span className="text-muted">0</span>}
+          {amountStr ? groupDigits(amountStr) : <span className="text-muted">0</span>}
         </p>
       </div>
       {showCurrency ? <CurrencyPicker value={currency} base={trip.baseCurrency} onPick={(c) => { setCurrency(c); setShowCurrency(false); }} /> : null}
@@ -228,6 +258,10 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
           ) : (
             <p className="text-owe">No saved rate for {currency} on this device. Enter the rate or what your card charged.</p>
           )}
+          {rateInvalid ? <p className="mt-1 text-danger">Check the rate: digits and one dot, like 83.25.</p> : null}
+          {markup && markup.pct > 0.05 ? (
+            <p className="mt-1 text-owe">Card markup {markup.pct}%: {formatMoney(markup.cost, trip.baseCurrency)} more than the official rate.</p>
+          ) : null}
           <div className="mt-2 grid grid-cols-2 gap-2">
             <input className="field" inputMode="decimal" placeholder="Rate" value={rateOverride} onChange={(e) => setRateOverride(e.target.value.replace(/[^\d.]/g, ""))} aria-label="Exchange rate" />
             <input className="field" inputMode="decimal" placeholder={`Charged in ${trip.baseCurrency}`} value={charged} onChange={(e) => setCharged(e.target.value.replace(/[^\d.,]/g, ""))} aria-label={`Amount charged in ${trip.baseCurrency}`} />
@@ -322,15 +356,20 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
         <>
           {history && history.length > 1 ? (
             <div className="mt-4">
-              <p className="label">History</p>
-              <ul className="space-y-1 text-[13px]">
-                {history.map((h) => (
-                  <li key={h.id} className="flex justify-between gap-3 text-muted">
-                    <span>Version {h.version}{h.deleted ? " · deleted" : ""} · {String(h.snapshot.title ?? "")}</span>
-                    <span className="num">{formatMoney(BigInt(String(h.snapshot.original_amount ?? 0)), String(h.snapshot.original_currency ?? trip.baseCurrency))}</span>
-                  </li>
-                ))}
-              </ul>
+              <p className="label">What changed</p>
+              <ol className="space-y-2 text-[13px]">
+                {[...history].reverse().map((h, i, arr) => {
+                  const prev = arr[i + 1]?.snapshot ?? null;
+                  return (
+                    <li key={h.id} className="rounded-lg bg-sunken px-3 py-2">
+                      <span className="block text-[12px] text-muted">
+                        {new Date(h.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                      {describeExpenseChange(prev, h.snapshot, nameOf).map((line) => <span key={line} className="block">{line}</span>)}
+                    </li>
+                  );
+                })}
+              </ol>
             </div>
           ) : null}
           <p className="mt-3 text-[12px] text-muted">Paid by {nameOf(expense.payerMemberId)} · saved {new Date(expense.updatedAt).toLocaleString("en-IN")}</p>
@@ -349,6 +388,13 @@ export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpens
       ) : null}
     </Sheet>
   );
+}
+
+/** "125000.5" → "1,25,000.5" while typing (Indian grouping for INR-style display). */
+function groupDigits(v: string): string {
+  const [whole, dec] = v.split(".");
+  const grouped = whole ? Number(whole).toLocaleString("en-IN") : "0";
+  return dec !== undefined ? `${grouped}.${dec}` : grouped;
 }
 
 const trimZeros = (v: string) => (v.includes(".") ? v.replace(/0+$/, "").replace(/\.$/, "") : v);

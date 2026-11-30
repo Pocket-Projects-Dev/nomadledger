@@ -51,3 +51,14 @@ test("backoff doubles and caps at 5 minutes", () => {
   assert.equal(backoffDelay(3), 16000);
   assert.equal(backoffDelay(50), 300000);
 });
+
+test("temporary server problems recorded by older versions are recognised", async () => {
+  const { isTransientError } = await import("../lib/sync/outbox.ts");
+  assert.equal(isTransientError("Could not find the function public.nl_apply_op(p_entries, p_op) in the schema cache"), true);
+  assert.equal(isTransientError("Trip not found on the server yet"), true);
+  assert.equal(isTransientError("Expense refers to someone who isn't in this trip"), true);
+  assert.equal(isTransientError("TypeError: fetch failed"), true);
+  assert.equal(isTransientError("Not allowed"), false);
+  assert.equal(isTransientError("The numbers didn't add up, so the server refused it."), false);
+  assert.equal(isTransientError(null), false);
+});

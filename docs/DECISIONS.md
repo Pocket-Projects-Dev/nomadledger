@@ -14,3 +14,10 @@
 | 2026-11-29 | Email sign-in by 6-digit code, magic link as fallback | On iPhone a magic link opens Safari, not the installed app, so the session would land in the wrong place |
 | 2026-11-29 | Base currency locked once a trip has expenses (enforced in the database too) | Changing it would silently restate every balance |
 | 2026-11-29 | Out of scope for this version: receipts, budgets, kitty, CSV export, business mode, member sign-in | Ship the core loop first; see the design doc's scope table |
+| 2026-11-30 | Sync results are applied, conflict, rejected, or **retry**; database outages halt the batch | A temporary problem must never strand offline work as "Not accepted" |
+| 2026-11-30 | Each owner's writes are serialised with an advisory lock in `nl_apply_op` | Sequence numbers then follow commit order, so pulling by cursor can't skip a late commit |
+| 2026-11-30 | Store the official daily rate (`fx_ref_rate`) beside card-derived rates | Makes the hidden forex markup measurable, the third product wedge |
+| 2026-11-30 | Personal guest pages via `?p=<memberId>` on the existing share link | Each friend sees just their amount without accounts; no new secrets to manage |
+| 2026-11-30 | Rate refreshes only on a tap, never automatically | Balances never change underneath you |
+| 2026-11-30 | Friends confirming payments deferred | Needs friend accounts and makes friends a second writer; do it after the first real trip |
+| 2026-11-30 | Updates delivered as a full project zip, committed from vscode.dev | Source Control shows exactly what changed and can delete files; no terminal |

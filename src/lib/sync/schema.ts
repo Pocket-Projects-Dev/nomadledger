@@ -6,6 +6,7 @@ const uuid = z.string().uuid();
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const currency = z.string().regex(/^[A-Z]{3}$/);
 const intString = z.string().regex(/^\d{1,16}$/);
+const rateString = z.string().regex(/^\d+(\.\d+)?$/);
 
 export const SplitSpecSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("equal"), members: z.array(uuid).min(1) }),
@@ -22,6 +23,7 @@ export const TripDataSchema = z.object({
   endDate: isoDate.nullable(),
   simplifyDebts: z.boolean(),
   shareToken: uuid.nullable(),
+  budget: intString.nullable().optional(),
 });
 
 export const MemberDataSchema = z.object({
@@ -38,9 +40,10 @@ export const ExpenseDataSchema = z.object({
   localDate: isoDate,
   originalAmount: intString,
   originalCurrency: currency,
-  fxRate: z.string().regex(/^\d+(\.\d+)?$/),
+  fxRate: rateString,
   fxRateDate: isoDate.nullable(),
   fxMethod: z.enum(["same", "daily", "manual", "provisional"]),
+  fxRefRate: rateString.nullable().optional(),
   payerMemberId: uuid,
   split: SplitSpecSchema,
   notes: z.string().max(500).nullable(),
@@ -68,7 +71,8 @@ export const OpSchema = z.discriminatedUnion("entity", [
   z.object({ ...base, entity: z.literal("settlement"), data: SettlementDataSchema }),
 ]);
 
-export const PushBodySchema = z.object({ ops: z.array(OpSchema).min(1).max(50) });
+/** The body is checked loosely; each op is then validated on its own so one bad op can't sink the batch. */
+export const PushBodySchema = z.object({ ops: z.array(z.unknown()).min(1).max(50) });
 
 export type SplitSpecData = z.infer<typeof SplitSpecSchema>;
 export type TripData = z.infer<typeof TripDataSchema>;
@@ -78,12 +82,23 @@ export type SettlementData = z.infer<typeof SettlementDataSchema>;
 export type Op = z.infer<typeof OpSchema>;
 export type Entity = Op["entity"];
 
+/**
+ * applied / duplicate: done. conflict: changed on another device, needs a decision.
+ * rejected: the server will never accept it as it is. retry: not yet (something it depends on
+ * hasn't synced, or a temporary database problem); the device keeps it and tries again later.
+ */
 export type OpResult = {
   opId: string;
-  status: "applied" | "duplicate" | "conflict" | "rejected";
+  status: "applied" | "duplicate" | "conflict" | "rejected" | "retry";
   version?: number;
   row?: Record<string, unknown>;
   error?: string;
+};
+
+export type PushResponse = {
+  results: OpResult[];
+  /** Set when the server stopped part-way because the database can't take writes right now. */
+  halted?: { reason: string; kind: "setup" | "unavailable" };
 };
 
 export type PullResponse = {

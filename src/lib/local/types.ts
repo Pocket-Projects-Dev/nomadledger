@@ -9,6 +9,8 @@ export type LocalTrip = {
   endDate: string | null;
   simplifyDebts: boolean;
   shareToken: string | null;
+  /** Optional spending budget for the whole trip, in base-currency minor units. */
+  budget?: string | null;
   version: number; // last version the server confirmed (0 = never synced)
   deleted: boolean;
   updatedAt: string;
@@ -38,6 +40,8 @@ export type LocalExpense = {
   fxRate: string;
   fxRateDate: string | null;
   fxMethod: FxMethod;
+  /** Official daily rate on the day, kept when the rate came from what a card actually charged. */
+  fxRefRate?: string | null;
   baseAmount: string;
   payerMemberId: string;
   split: SplitSpec;

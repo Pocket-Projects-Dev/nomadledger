@@ -9,11 +9,16 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 001_schema.sql | Tables, ledger, zero-sum and insert-only rules | [ ] |
 | 002_security.sql | Row Level Security, grants, realtime | [ ] |
 | 003_sync_function.sql | The atomic sync function devices call | [ ] |
+| 004_budgets_fx_cost_sync_order.sql | Trip budgets, card-markup rate, gap-free sync, schema version | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 
-Health check you can run any time in the SQL Editor (should return no rows):
+## Health check
 
-```sql
-select * from public.nl_ledger_health;
-```
+Run `database/health/health_check.sql` in the SQL Editor after every migration, before every trip, and whenever numbers look odd. It changes nothing and returns one row per check:
+
+- **FAIL**: needs fixing (the row says what to do)
+- **WARN**: worth a look
+- **PASS / INFO**: fine
+
+`database/health/maintenance.sql` is optional housekeeping; you never have to run it.

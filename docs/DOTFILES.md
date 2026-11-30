@@ -5,11 +5,11 @@ Dragging a folder into GitHub's website can silently skip files whose names star
 - `.gitignore`: stops junk folders from being committed
 - `.github/workflows/ci.yml`: runs the tests on every change
 
-**Check:** on your repo's main page, you should see a `.github` folder and a `.gitignore` file. If either is missing, create it in the browser:
+**Check:** in vscode.dev's Explorer you should see a `.github` folder and a `.gitignore` file at the top. If either is missing:
 
-1. On the repo page, click **Add file → Create new file**.
-2. In the name box, type the full path exactly, including the dot: `.gitignore` or `.github/workflows/ci.yml`. Typing a `/` creates the folders.
-3. Paste the matching contents below, then click **Commit changes**.
+1. In vscode.dev, click the **New File** icon next to `nomadledger [GitHub]`.
+2. Type the full path exactly, including the dot: `.gitignore` or `.github/workflows/ci.yml`. Typing a `/` creates the folders.
+3. Paste the matching contents below, save, then **Commit & Push** from Source Control.
 
 ## .gitignore
 

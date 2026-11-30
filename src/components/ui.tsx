@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { formatMoney } from "@/lib/money/money";
 
 /* ---------- bottom sheet with drag-to-dismiss ---------- */
@@ -55,7 +55,19 @@ export function Money({ minor, currency, className }: { minor: bigint | string; 
 }
 
 /** Counts to its new value over 300 ms when it changes. */
-export function RollingMoney({ minor, currency, className }: { minor: bigint; currency: string; className?: string }) {
+/** Size class for big hero amounts, so lakh and crore figures fit the card. */
+export function amountSizeClass(minor: bigint, currency: string): string {
+  const len = formatMoney(minor < 0n ? -minor : minor, currency).length;
+  return len > 13 ? "is-xlong" : len > 10 ? "is-long" : "";
+}
+
+/** Whole units for big totals in tight spots: ₹2,74,350 instead of ₹2,74,350.00. */
+export function formatShort(minor: bigint, currency: string): string {
+  const full = formatMoney(minor, currency);
+  return full.replace(/[.,]00(?=\D*$)/, "").replace(/\.00$/, "");
+}
+
+export function RollingMoney({ minor, currency, className, short }: { minor: bigint; currency: string; className?: string; short?: boolean }) {
   const [shown, setShown] = useState(minor);
   const from = useRef(minor);
   useEffect(() => {
@@ -77,7 +89,7 @@ export function RollingMoney({ minor, currency, className }: { minor: bigint; cu
     raf = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(raf); from.current = target; };
   }, [minor]);
-  return <span className={`num ${className ?? ""}`}>{formatMoney(shown, currency)}</span>;
+  return <span className={`num ${className ?? ""}`}>{short ? formatShort(shown, currency) : formatMoney(shown, currency)}</span>;
 }
 
 /* ---------- avatar ---------- */
@@ -174,3 +186,27 @@ export function Empty({ title, body, action }: { title: string; body: string; ac
 export function haptic(ms = 10) {
   try { navigator.vibrate?.(ms); } catch { /* not supported on iOS; nothing depends on it */ }
 }
+
+/**
+ * Runs a save at most once at a time, so a double tap can't create two expenses.
+ * Returns [busy, run]; while busy, further calls are ignored.
+ */
+export function useSubmit(): [boolean, (fn: () => Promise<void> | void) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const run = useCallback(async (fn: () => Promise<void> | void) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await fn();
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return [busy, run];
+}
+
+/** Screen-reader text for an amount, e.g. "₹450.00" rather than "45000". */
+export const spokenMoney = (minor: bigint | string, currency: string) => formatMoney(typeof minor === "string" ? BigInt(minor) : minor, currency);

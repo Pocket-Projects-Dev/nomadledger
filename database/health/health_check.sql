@@ -1,0 +1,236 @@
+-- NomadLedger · Health check (read-only, safe to run any time)
+--
+-- How to use: Supabase → SQL Editor → New query → paste all of this → Run.
+-- You get one row per check. Anything marked FAIL needs attention; WARN is worth a look;
+-- PASS and INFO are fine. Failures are listed first. Nothing here changes your data.
+--
+-- When to run: after every migration, before a trip, and whenever the app's numbers look odd.
+-- If it stops with "relation ... does not exist", migration 001 hasn't been run.
+
+with
+tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger_entries'),('entity_history'),('sync_ops')),
+
+-- ---------------------------------------------------------------- setup
+schema_version as (
+  select case
+    when to_regprocedure('public.nl_schema_version()') is not null
+         and exists (select 1 from information_schema.columns where table_schema='public' and table_name='trips' and column_name='budget')
+         and exists (select 1 from information_schema.columns where table_schema='public' and table_name='expenses' and column_name='fx_ref_rate') then 4
+    when to_regprocedure('public.nl_apply_op(jsonb,jsonb)') is not null then 3
+    when exists (select 1 from pg_policies where schemaname='public' and tablename='trips') then 2
+    else 1 end as v
+),
+c_version as (
+  select 'Setup: migrations run'::text as check_name,
+         case when v = 4 then 'PASS' else 'FAIL' end as status,
+         case when v = 4 then 'Database is on version 4 (001–004 all run)'
+              else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
+  from schema_version
+),
+c_rls as (
+  select 'Security: row level security on every table',
+         case when count(*) filter (where not c.relrowsecurity) = 0 and count(*) = 7 then 'PASS' else 'FAIL' end,
+         coalesce('RLS is OFF on: ' || string_agg(t.name, ', ') filter (where not c.relrowsecurity), 'All 7 tables protected')
+  from tbl t join pg_class c on c.relname = t.name join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
+),
+c_policies as (
+  select 'Security: owner-only access rules',
+         case when count(*) >= 18 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
+         format('%s rules found (18 expected); %s open to signed-out visitors', count(*),
+                count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)))
+  from pg_policies where schemaname = 'public' and tablename in (select name from tbl)
+),
+c_anon as (
+  select 'Security: signed-out visitors can''t read tables',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         coalesce('anon can access: ' || string_agg(distinct table_name, ', '), 'No table access for anon')
+  from information_schema.role_table_grants
+  where grantee in ('anon') and table_schema = 'public' and table_name in (select name from tbl)
+),
+c_fn as (
+  select 'Security: sync function locked down',
+         case when p.oid is null then 'FAIL'
+              when p.prosecdef then 'FAIL'
+              when has_function_privilege('anon', p.oid, 'execute') then 'FAIL'
+              else 'PASS' end,
+         case when p.oid is null then 'nl_apply_op is missing: run migration 003'
+              when p.prosecdef then 'nl_apply_op runs as its owner; it must run as the caller (security invoker)'
+              when has_function_privilege('anon', p.oid, 'execute') then 'Signed-out visitors can call nl_apply_op'
+              else 'Runs as the signed-in user, so access rules still apply' end
+  from (select 1) x left join pg_proc p on p.oid = to_regprocedure('public.nl_apply_op(jsonb,jsonb)')
+),
+c_triggers as (
+  select 'Integrity: ledger guard triggers',
+         case when count(*) = 6 then 'PASS' else 'FAIL' end,
+         format('%s of 6 present (zero-sum, insert-only, 4 change trackers)%s', count(*),
+                case when count(*) < 6 then ': re-run migration 001' else '' end)
+  from pg_trigger
+  where not tgisinternal and tgname in ('ledger_zero_sum','ledger_no_update','trips_touch','members_touch','expenses_touch','settlements_touch')
+),
+c_deferred as (
+  select 'Integrity: zero-sum check runs at commit',
+         case when bool_and(tgdeferrable and tginitdeferred) then 'PASS' else 'FAIL' end,
+         case when bool_and(tgdeferrable and tginitdeferred) then 'Deferred, so multi-line entries are checked as a whole'
+              else 'ledger_zero_sum must be DEFERRABLE INITIALLY DEFERRED' end
+  from pg_trigger where tgname = 'ledger_zero_sum'
+),
+c_realtime as (
+  select 'Sync: live updates enabled',
+         case when count(*) = 4 then 'PASS' else 'WARN' end,
+         case when count(*) = 4 then 'trips, members, expenses, settlements publish changes'
+              else format('%s of 4 tables publish changes. Sync still works; other devices just update on their 30-second timer.', count(*)) end
+  from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public'
+    and tablename in ('trips','members','expenses','settlements')
+),
+c_seq as (
+  select 'Sync: change counter ahead of every row',
+         case when greatest(
+                (select coalesce(max(server_seq),0) from public.trips), (select coalesce(max(server_seq),0) from public.members),
+                (select coalesce(max(server_seq),0) from public.expenses), (select coalesce(max(server_seq),0) from public.settlements),
+                (select coalesce(max(server_seq),0) from public.entity_history)) <= coalesce(s.last_value, 0)
+              then 'PASS' else 'FAIL' end,
+         format('Counter at %s', coalesce(s.last_value, 0))
+  from pg_sequences s where s.schemaname = 'public' and s.sequencename = 'nl_sync_seq'
+),
+
+-- ---------------------------------------------------------------- money
+c_txn_zero as (
+  select 'Money: every ledger transaction sums to zero',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'No unbalanced transactions'
+              else format('%s unbalanced transaction(s), e.g. %s', count(*), string_agg(txn_id::text, ', ') filter (where rn <= 3)) end
+  from (select txn_id, row_number() over () rn from public.ledger_entries group by txn_id having sum(amount) <> 0) x
+),
+c_trip_zero as (
+  select 'Money: every trip''s balances sum to zero',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'Every trip balances'
+              else format('%s trip(s) off, e.g. %s', count(*), string_agg(trip_id::text, ', ') filter (where rn <= 3)) end
+  from (select trip_id, row_number() over () rn from public.ledger_entries group by trip_id having sum(amount) <> 0) x
+),
+c_shares as (
+  select 'Money: each expense''s shares add up to its total',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'All live expenses add up'
+              else format('%s expense(s) off, e.g. %s', count(*), string_agg(title, ', ') filter (where rn <= 3)) end
+  from (
+    select e.id, e.title, row_number() over () rn
+    from public.expenses e left join lateral (select sum(v::bigint) s from jsonb_each_text(e.shares) as j(k, v)) t on true
+    where not e.deleted and coalesce(t.s, 0) <> e.base_amount
+  ) x
+),
+expected as (
+  select e.id as source_id, e.payer_member_id as member_id, e.base_amount as amount
+  from public.expenses e where not e.deleted
+  union all
+  select e.id, j.k::uuid, -(j.v::bigint) from public.expenses e, jsonb_each_text(e.shares) as j(k, v) where not e.deleted
+  union all
+  select s.id, s.from_member_id, s.amount from public.settlements s where not s.deleted
+  union all
+  select s.id, s.to_member_id, -s.amount from public.settlements s where not s.deleted
+),
+expected_net as (select source_id, member_id, sum(amount) amt from expected group by 1, 2),
+ledger_net as (select source_id, member_id, sum(amount) amt from public.ledger_entries group by 1, 2),
+mismatch as (
+  select distinct coalesce(a.source_id, b.source_id) sid
+  from expected_net a full join ledger_net b on a.source_id = b.source_id and a.member_id = b.member_id
+  where coalesce(a.amt, 0) <> coalesce(b.amt, 0)
+),
+c_ledger_match as (
+  select 'Money: ledger matches every expense and payment',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'Balances shown in the app equal the ledger'
+              else format('%s item(s) where the ledger disagrees, e.g. %s', count(*), string_agg(sid::text, ', ') filter (where rn <= 3)) end
+  from (select sid, row_number() over () rn from mismatch) x
+),
+c_orphans as (
+  select 'Money: no ledger lines without an expense or payment',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'None' else format('%s orphan line(s)', count(*)) end
+  from public.ledger_entries l
+  where (l.source_entity = 'expense' and not exists (select 1 from public.expenses e where e.id = l.source_id))
+     or (l.source_entity = 'settlement' and not exists (select 1 from public.settlements s where s.id = l.source_id))
+),
+c_people as (
+  select 'Money: everyone in an expense belongs to its trip',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'All payers, sharers and payers-back are trip members'
+              else format('%s item(s) mention someone from another trip', count(*)) end
+  from (
+    select e.id from public.expenses e join public.members m on m.id = e.payer_member_id where m.trip_id <> e.trip_id
+    union
+    select e.id from public.expenses e, jsonb_each_text(e.shares) j(k, v)
+      where not exists (select 1 from public.members m where m.id = j.k::uuid and m.trip_id = e.trip_id)
+    union
+    select s.id from public.settlements s join public.members m on m.id in (s.from_member_id, s.to_member_id) where m.trip_id <> s.trip_id
+  ) x
+),
+c_same_currency as (
+  select 'Money: same-currency expenses aren''t converted',
+         case when count(*) = 0 then 'PASS' else 'FAIL' end,
+         case when count(*) = 0 then 'No stray conversions' else format('%s expense(s) in the trip currency with a converted total', count(*)) end
+  from public.expenses e join public.trips t on t.id = e.trip_id
+  where not e.deleted and e.original_currency = t.base_currency and e.base_amount <> e.original_amount
+),
+c_owner as (
+  select 'Trips: each trip has exactly one "you"',
+         case when count(*) = 0 then 'PASS' else 'WARN' end,
+         case when count(*) = 0 then 'Every live trip has one owner member'
+              else format('%s trip(s) with %s. Usually a sync still in progress; if it persists, open the trip on your phone and sync.', count(*), string_agg(distinct problem, ' / ')) end
+  from (
+    select t.id, case when count(m.id) = 0 then 'no owner member' else 'more than one owner member' end problem
+    from public.trips t left join public.members m on m.trip_id = t.id and m.is_owner and not m.deleted
+    where not t.deleted group by t.id having count(m.id) <> 1
+  ) x
+),
+c_provisional as (
+  select 'FX: offline rates waiting for a check',
+         case when count(*) = 0 then 'PASS' else 'WARN' end,
+         case when count(*) = 0 then 'No expenses on an offline rate'
+              else format('%s expense(s) use a rate saved offline. Open the trip online and tap "Update rates".', count(*)) end
+  from public.expenses where not deleted and fx_method = 'provisional'
+),
+
+-- ---------------------------------------------------------------- history and sync bookkeeping
+c_history as (
+  select 'History: every change is recorded',
+         case when count(*) = 0 then 'PASS' else 'WARN' end,
+         case when count(*) = 0 then 'Each item''s current version has a history entry'
+              else format('%s item(s) whose latest version has no history entry', count(*)) end
+  from (
+    select id, version from public.expenses union all select id, version from public.settlements
+    union all select id, version from public.trips union all select id, version from public.members
+  ) cur
+  where not exists (select 1 from public.entity_history h where h.entity_id = cur.id and h.version = cur.version)
+),
+c_ops as (
+  select 'Sync: retry log size',
+         case when count(*) filter (where created_at < now() - interval '180 days') > 50000 then 'WARN' else 'INFO' end,
+         format('%s entries, %s older than 180 days (maintenance.sql can prune them)', count(*),
+                count(*) filter (where created_at < now() - interval '180 days'))
+  from public.sync_ops
+),
+c_counts as (
+  select 'Info: what''s stored', 'INFO',
+         format('%s user(s) with trips, %s trip(s), %s expense(s), %s payment(s), database %s',
+           (select count(distinct owner_id) from public.trips), (select count(*) from public.trips where not deleted),
+           (select count(*) from public.expenses where not deleted), (select count(*) from public.settlements where not deleted),
+           pg_size_pretty(pg_database_size(current_database())))
+),
+c_activity as (
+  select 'Info: last change synced', 'INFO',
+         coalesce(to_char(max(created_at) at time zone 'Asia/Kolkata', 'DD Mon YYYY HH24:MI "IST"'), 'Nothing synced yet')
+  from public.entity_history
+),
+
+report as (
+  select * from c_version union all select * from c_rls union all select * from c_policies union all select * from c_anon
+  union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
+  union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
+  union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_ops
+  union all select * from c_counts union all select * from c_activity
+)
+select status, check_name as "check", detail
+from report
+order by case status when 'FAIL' then 0 when 'WARN' then 1 when 'PASS' then 2 else 3 end, check_name;

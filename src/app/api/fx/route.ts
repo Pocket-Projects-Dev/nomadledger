@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { fetchRate } from "@/lib/fx/frankfurter";
-import { getServerSupabase, requireUserId } from "@/lib/supabase/server";
+import { getServerSupabase, requireUser } from "@/lib/supabase/server";
 
 export async function GET(req: NextRequest) {
   const supabase = await getServerSupabase();
-  if (!(await requireUserId(supabase))) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  const auth = await requireUser(supabase);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const from = (req.nextUrl.searchParams.get("from") ?? "").toUpperCase();
   const to = (req.nextUrl.searchParams.get("to") ?? "").toUpperCase();

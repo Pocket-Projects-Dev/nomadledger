@@ -94,6 +94,8 @@ button { font: inherit; color: inherit; }
   user-select: none;
 }
 .btn:active { transform: scale(0.97); }
+/* Long-press Save shouldn't pop up the iOS copy/share callout. */
+.btn, .key, .chip, .swipe-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .btn-primary { background: var(--brand); color: var(--on-brand); }
 .btn-primary:hover:not(:disabled) { background: var(--brand-strong); }
@@ -108,25 +110,33 @@ button { font: inherit; color: inherit; }
   transition: background 150ms ease, border-color 150ms ease;
 }
 .chip[aria-pressed="true"] { background: var(--brand-soft); border-color: var(--brand); color: var(--ink); }
+/* A foreign currency is easy to miss when it carries over from the last expense. */
+.chip.is-foreign { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--card)); }
 
 .field {
   width: 100%; min-height: 44px; padding: 10px 12px; border-radius: 12px;
   border: 1px solid var(--border); background: var(--card); color: var(--ink); font: inherit;
 }
 .field:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+/* iOS Safari gives date inputs an intrinsic width that overflows two-column grids. */
+input[type="date"].field { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
+input[type="date"].field::-webkit-date-and-time-value { text-align: left; }
+.field-icon { position: relative; }
+.field-icon > svg { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--muted); pointer-events: none; }
+.field-icon > .field { padding-left: 38px; }
 .label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; }
 
 /* ---------- boarding-pass balance card (the one bold element) ---------- */
 .pass {
-  position: relative; display: grid; grid-template-columns: 1fr auto;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto;
   background: var(--brand); color: var(--on-brand); border-radius: 20px; overflow: hidden;
 }
 .pass-main { padding: 18px 20px 20px; min-width: 0; }
 .pass-stub {
   position: relative; padding: 18px 20px; display: flex; flex-direction: column; justify-content: space-between;
-  border-left: 2px dashed color-mix(in srgb, var(--on-brand) 35%, transparent); min-width: 112px;
+  border-left: 2px dashed color-mix(in srgb, var(--on-brand) 35%, transparent); min-width: 104px; padding-left: 16px; padding-right: 16px;
 }
 .pass-stub::before, .pass-stub::after {
   content: ""; position: absolute; left: -11px; width: 20px; height: 20px; border-radius: 50%; background: var(--surface);
@@ -134,7 +144,10 @@ button { font: inherit; color: inherit; }
 .pass-stub::before { top: -10px; }
 .pass-stub::after { bottom: -10px; }
 .pass-kicker { font-size: 13px; opacity: 0.82; }
-.pass-amount { font-family: var(--font-display); font-size: 40px; font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; }
+.pass-amount { font-family: var(--font-display); font-size: 40px; font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; white-space: nowrap; }
+/* Lakh-sized amounts shrink instead of running into the stub. */
+.pass-amount.is-long { font-size: 32px; }
+.pass-amount.is-xlong { font-size: 26px; }
 
 /* ---------- passport stamp ---------- */
 .stamp {
@@ -144,6 +157,7 @@ button { font: inherit; color: inherit; }
   font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: 0.04em;
   animation: stamp-in 420ms var(--ease-spring) both;
 }
+.stamp-static { animation: none; }
 @keyframes stamp-in {
   from { opacity: 0; scale: 1.8; }
   to { opacity: 1; scale: 1; }
@@ -181,12 +195,13 @@ button { font: inherit; color: inherit; }
 
 /* ---------- toast ---------- */
 .toast {
-  position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top, 0px)); translate: -50% 0; z-index: 60;
+  position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); translate: -50% 0; z-index: 60;
   display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; border-radius: 14px;
-  background: var(--ink); color: var(--surface); font-size: 14px; max-width: calc(100vw - 32px);
+  background: var(--ink); color: var(--surface); font-size: 14px; max-width: min(520px, calc(100vw - 32px));
+  box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
   animation: toast-in 240ms var(--ease-spring) both;
 }
-@keyframes toast-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- floating add button ---------- */
 .fab {
@@ -206,6 +221,22 @@ button { font: inherit; color: inherit; }
   font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--card); cursor: pointer;
 }
 .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+/* ---------- insights ---------- */
+.meter { height: 10px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: 999px; background: var(--brand); transition: width 300ms var(--ease-spring); }
+.meter.is-tight > span { background: var(--accent); }
+.meter.is-over > span { background: var(--owe); }
+.hbar { height: 8px; border-radius: 999px; background: var(--brand); min-width: 3px; }
+.hbar.is-muted { background: color-mix(in srgb, var(--brand) 35%, var(--sunken)); }
+.days { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 8px; overflow-x: auto; position: relative; }
+.day { flex: 0 0 auto; width: 18px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+.day > span:first-child { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--brand); min-height: 2px; }
+.day.is-over > span:first-child { background: var(--owe); }
+.day > span:last-child { font-size: 10px; color: var(--muted); line-height: 1; }
+.allowance { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--accent); pointer-events: none; }
+.stat { display: flex; flex-direction: column; gap: 2px; }
+.stat > span:first-child { font-size: 12px; color: var(--muted); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }

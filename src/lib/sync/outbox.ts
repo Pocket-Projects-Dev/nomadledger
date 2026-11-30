@@ -64,3 +64,13 @@ export function afterApplied(current: OutboxRecord | undefined, appliedOpId: str
 export function backoffDelay(attempt: number): number {
   return Math.min(2000 * 2 ** Math.max(0, attempt), 300_000);
 }
+
+/**
+ * Did an older version of the app mark this change "not accepted" for a reason that was really
+ * temporary (database not set up yet, project paused, a person or trip not synced yet)?
+ * Those are requeued automatically on start instead of waiting for you to tap "Try again".
+ */
+export function isTransientError(message: string | null | undefined): boolean {
+  if (!message) return false;
+  return /schema cache|could not find the function|does not exist|trip not found on the server yet|someone who isn't in this trip|between two people in this trip|foreign key|fetch failed|network|timeout|could not apply change|ECONN|paused/i.test(message);
+}

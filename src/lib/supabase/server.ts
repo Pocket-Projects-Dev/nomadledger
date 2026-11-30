@@ -21,9 +21,29 @@ export async function getServerSupabase() {
   });
 }
 
+type ServerClient = Awaited<ReturnType<typeof getServerSupabase>>;
+
 /** Returns the signed-in user's id after verifying the token, or null. */
-export async function requireUserId(supabase: Awaited<ReturnType<typeof getServerSupabase>>): Promise<string | null> {
-  const { data, error } = await supabase.auth.getClaims();
-  if (error || !data?.claims?.sub) return null;
-  return String(data.claims.sub);
+export async function requireUserId(supabase: ServerClient): Promise<string | null> {
+  const r = await requireUser(supabase);
+  return r.ok ? r.userId : null;
+}
+
+/**
+ * Like requireUserId, but tells "not signed in" (401: the device should ask you to sign in)
+ * apart from "couldn't check" (503: the auth service is unreachable, so just retry later).
+ */
+export async function requireUser(
+  supabase: ServerClient,
+): Promise<{ ok: true; userId: string } | { ok: false; status: 401 | 503; error: string }> {
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    if (data?.claims?.sub) return { ok: true, userId: String(data.claims.sub) };
+    const retryable = !!error && (error.name === "AuthRetryableFetchError" || (typeof error.status === "number" && error.status >= 500));
+    return retryable
+      ? { ok: false, status: 503, error: "Sign-in service unreachable. Will retry." }
+      : { ok: false, status: 401, error: "Sign in required" };
+  } catch {
+    return { ok: false, status: 503, error: "Sign-in service unreachable. Will retry." };
+  }
 }

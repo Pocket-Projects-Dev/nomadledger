@@ -30,11 +30,12 @@ Dashboard menu names can shift slightly over time. If a label doesn't match exac
    - **Publishable key** (starts with `sb_publishable_`)
    - **Secret key** (starts with `sb_secret_`). Treat it like a password.
 
-### 2b. Run the three SQL files, in order
+### 2b. Run the SQL files, in order
 1. Open **SQL Editor** in the left sidebar and click **New query**.
-2. On GitHub, open `database/migrations/001_schema.sql`, click the copy button, paste it into the SQL Editor, and click **Run**. You should see "Success. No rows returned".
-3. Do the same for `002_security.sql`, then `003_sync_function.sql`.
-4. Tick them off in `database/MIGRATIONS_LOG.md`.
+2. Open `database/migrations/001_schema.sql`, copy all of it, paste it into the SQL Editor, and click **Run**. You should see "Success. No rows returned".
+3. Do the same for `002_security.sql`, `003_sync_function.sql` and `004_budgets_fx_cost_sync_order.sql`.
+4. Paste `database/health/health_check.sql` and run it. Nothing should say **FAIL**.
+5. Tick them off in `database/MIGRATIONS_LOG.md`.
 
 ### 2c. Let iPhones sign in with a code
 On iPhone, a sign-in *link* opens Safari instead of the installed app. A 6-digit *code* typed into the app avoids that.
@@ -109,8 +110,7 @@ If step 4 doesn't sync, tap the pill. It lists exactly what's waiting and why.
 
 ## Updating the app later
 
-1. Replace the changed files in the repo (GitHub Desktop is the safest way).
-2. If the update includes a new file in `database/migrations/`, **run it in the Supabase SQL Editor before you merge**. Code deploys automatically; the database doesn't.
+Follow `docs/UPDATING.md`: run any new migration and the health check in Supabase first, then drag the new files into vscode.dev and **Commit & Push**. Each update's notes are in `docs/CHANGELOG.md`.
 
 ## When something goes wrong
 
@@ -121,6 +121,8 @@ If step 4 doesn't sync, tap the pill. It lists exactly what's waiting and why.
 | No code in the email | Template not edited | Add `{{ .Token }}` to both templates (2c) |
 | Pill says "N need review" | Same item changed on two devices, or the server refused one | Tap the pill and choose a version, or read the reason |
 | Pill says "Sign in to sync" | Session expired | Settings → sign in again; nothing on the phone is lost |
-| Sync paused, "Server error 500" | A migration wasn't run, or the project is paused | Check `MIGRATIONS_LOG.md`; resume the project in Supabase |
+| Sync paused, "database isn't set up" | A migration wasn't run | Run the newest file in `database/migrations`, then the health check |
+| Sync paused, "can't reach the database" | The Supabase project is paused | Supabase dashboard → **Resume project**; changes on the phone go through by themselves |
+| A change says "Waiting" | It depends on something else that hasn't synced yet | Nothing; it retries on its own |
 | Shared link says "isn't active" | Trip not synced yet, or `SUPABASE_SECRET_KEY` missing | Open the app online once; check the Vercel variable |
 | Domain still shows GoDaddy page | Parked A record still there | Delete it in GoDaddy DNS |

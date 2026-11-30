@@ -6,7 +6,8 @@ import { getDb } from "@/lib/local/db";
 import { createTrip, getProfile } from "@/lib/local/repo";
 import { summarise } from "@/lib/ledger/summary";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
-import { Empty, Money, Sheet, haptic } from "./ui";
+import { parseAmount } from "@/lib/money/money";
+import { Empty, Money, Sheet, haptic, useSubmit } from "./ui";
 import { navigate } from "./nav";
 
 const EMOJIS = ["🧳", "🏖️", "🏔️", "🏙️", "🚆", "✈️", "🏕️", "🍜", "🎉", "🛕"];
@@ -31,9 +32,12 @@ export function TripsList() {
           data.expenses.filter((e) => e.tripId === t.id),
           data.settlements.filter((x) => x.tripId === t.id),
         );
-        return { trip: t, s };
+        // Most recent activity first: the trip you're on stays at the top.
+        const activity = [t.updatedAt, ...data.expenses.filter((e) => e.tripId === t.id).map((e) => e.updatedAt), ...data.settlements.filter((x) => x.tripId === t.id).map((x) => x.updatedAt)]
+          .reduce((a, b) => (b > a ? b : a), "");
+        return { trip: t, s, activity };
       })
-      .sort((a, b) => (a.trip.updatedAt < b.trip.updatedAt ? 1 : -1));
+      .sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0));
   }, [data]);
 
   if (!data) return null;
@@ -56,7 +60,7 @@ export function TripsList() {
                 <span className="min-w-0 flex-1">
                   <span className="display block truncate text-[17px] font-bold">{trip.name}</span>
                   <span className="block text-[13px] text-muted">
-                    <Money minor={s.totalSpent} currency={trip.baseCurrency} /> spent
+                    <Money minor={s.totalSpent} currency={trip.baseCurrency} /> spent{trip.startDate ? ` · ${shortRange(trip.startDate, trip.endDate)}` : ""}
                   </span>
                 </span>
                 <span className="text-right text-[13px]">
@@ -81,29 +85,42 @@ export function TripsList() {
   );
 }
 
+function shortRange(start: string, end: string | null): string {
+  const f = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return end && end !== start ? `${f(start)} – ${f(end)}` : f(start);
+}
+
 function NewTripSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
   const [emoji, setEmoji] = useState(EMOJIS[0]);
   const [currency, setCurrency] = useState<string | null>(null);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [budget, setBudget] = useState("");
+  const [busy, submit] = useSubmit();
   const profile = useLiveQuery(() => getProfile(), []);
   const base = currency ?? profile?.homeCurrency ?? "INR";
 
-  async function create() {
-    const id = await createTrip({ name, emoji, baseCurrency: base, startDate: start || null, endDate: end || null });
+  const budgetMinor = budget.trim() ? parseAmount(budget, base) : null;
+  const budgetOk = !budget.trim() || (budgetMinor !== null && budgetMinor > 0n);
+
+  const create = () => submit(async () => {
+    const id = await createTrip({
+      name, emoji, baseCurrency: base, startDate: start || null, endDate: end && (!start || end >= start) ? end : null,
+      budget: budgetMinor && budgetMinor > 0n ? budgetMinor.toString() : null,
+    });
     haptic(15);
-    setName(""); setStart(""); setEnd(""); setCurrency(null);
+    setName(""); setStart(""); setEnd(""); setCurrency(null); setBudget(""); setEmoji(EMOJIS[0]);
     onClose();
     navigate(`/trip/${id}`);
-  }
+  });
 
   return (
     <Sheet
       open={open}
       onClose={onClose}
       title="New trip"
-      footer={<button className="btn btn-primary w-full" disabled={!name.trim()} onClick={() => void create()}>Create trip</button>}
+      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !budgetOk || busy} onClick={() => void create()}>Create trip</button>}
     >
       <label className="label" htmlFor="trip-name">Trip name</label>
       <input id="trip-name" className="field" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Goa, December" />
@@ -128,6 +145,11 @@ function NewTripSheet({ open, onClose }: { open: boolean; onClose: () => void })
           <input id="trip-end" className="field" type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} />
         </div>
       </div>
+      <label className="label mt-4" htmlFor="trip-budget">Budget (optional)</label>
+      <input id="trip-budget" className="field num" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ""))} placeholder={`Total for the trip, in ${base}`} />
+      <p className={`mt-1 text-[13px] ${budgetOk ? "text-muted" : "text-danger"}`}>
+        {budgetOk ? "With dates, you get a daily allowance that adjusts as you spend." : "Enter an amount like 50000."}
+      </p>
     </Sheet>
   );
 }

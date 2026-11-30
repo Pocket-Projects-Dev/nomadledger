@@ -1,21 +1,28 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ChevronLeft, CloudOff, Pencil, Plus } from "lucide-react";
+import { ChevronLeft, CloudOff, Pencil, Plus, Search, X } from "lucide-react";
 import { getDb, getMeta, setMeta } from "@/lib/local/db";
-import { duplicateExpense, setExpenseDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
+import { duplicateExpense, refreshRates, setExpenseDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
 import { summarise } from "@/lib/ledger/summary";
 import { prefetchRates } from "@/lib/fx/client";
 import type { LocalExpense, LocalTrip } from "@/lib/local/types";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
-import { Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast } from "./ui";
+import { parseAmount, toDecimalString } from "@/lib/money/money";
+import { Empty, Money, RollingMoney, Segmented, Sheet, amountSizeClass, haptic, spokenMoney, toast, useOnline, useSubmit } from "./ui";
 import { ExpenseSheet } from "./ExpenseSheet";
 import { BalancesPanel } from "./BalancesPanel";
 import { PeoplePanel } from "./PeoplePanel";
-import { categoryOf } from "./categories";
+import { InsightsPanel } from "./InsightsPanel";
+import { CATEGORIES, categoryOf } from "./categories";
 import { navigate } from "./nav";
 
-type Tab = "expenses" | "balances" | "people";
+type Tab = "expenses" | "balances" | "insights" | "people";
+
+const isTyping = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+};
 
 export function TripView({ tripId }: { tripId: string }) {
   const data = useLiveQuery(async () => {
@@ -30,10 +37,15 @@ export function TripView({ tripId }: { tripId: string }) {
     return { trip, members, expenses, settlements, pending: new Set(pendingKeys as string[]) };
   }, [tripId]);
 
+  const online = useOnline();
   const [tab, setTab] = useState<Tab>("expenses");
   const [editing, setEditing] = useState<LocalExpense | null | undefined>(undefined); // undefined = closed, null = new
   const [editTrip, setEditTrip] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
+  const [query, setQuery] = useState("");
+  const [cat, setCat] = useState<string | null>(null);
+  const [refreshing, refresh] = useSubmit();
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const members = useMemo(() => (data?.members ?? []).filter((m) => !m.deleted), [data]);
   const summary = useMemo(() => {
@@ -48,7 +60,7 @@ export function TripView({ tripId }: { tripId: string }) {
     void prefetchRates(data.trip.baseCurrency, currencies, todayLocal());
   }, [data?.trip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // One celebration per trip, the first time every balance reaches zero.
+  // Celebrate once per trip, the first time every balance reaches zero. The stamp itself stays.
   useEffect(() => {
     if (!summary?.settled) return;
     void (async () => {
@@ -61,6 +73,18 @@ export function TripView({ tripId }: { tripId: string }) {
     })();
   }, [summary?.settled, tripId]);
 
+  // Keyboard: N adds an expense, / jumps to search (desktop).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || editing !== undefined || editTrip) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); setEditing(null); }
+      else if (e.key === "/") { e.preventDefault(); setTab("expenses"); setTimeout(() => searchRef.current?.focus(), 0); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, editTrip]);
+
   if (!data) return null;
   if (!data.trip || data.trip.deleted) {
     return <Empty title="Trip not found" body="It may have been deleted on another device." action={<button className="btn btn-quiet" onClick={() => navigate("/")}>Back to trips</button>} />;
@@ -72,6 +96,21 @@ export function TripView({ tripId }: { tripId: string }) {
     const m = data.members.find((x) => x.id === id);
     return m?.isOwner ? "You" : m?.displayName ?? "Someone";
   };
+  const provisional = live.filter((e) => e.fxMethod === "provisional").length;
+
+  const q = query.trim().toLowerCase();
+  const shown = live.filter((e) =>
+    (!cat || e.category === cat) &&
+    (!q || e.title.toLowerCase().includes(q) || (e.notes ?? "").toLowerCase().includes(q) || nameOf(e.payerMemberId).toLowerCase().includes(q) || e.originalCurrency.toLowerCase() === q),
+  );
+  const filtered = !!q || !!cat;
+  const usedCategories = CATEGORIES.filter((c) => live.some((e) => e.category === c.id));
+
+  const updateRates = () => refresh(async () => {
+    const r = await refreshRates(trip.id);
+    if (r.updated === 0 && r.failed > 0) toast("Couldn't reach the rate service. Try again in a bit.");
+    else toast(`Updated ${r.updated} ${r.updated === 1 ? "rate" : "rates"}. Balances recalculated.`);
+  });
 
   return (
     <main className="px-4">
@@ -90,15 +129,15 @@ export function TripView({ tripId }: { tripId: string }) {
       <section className="pass mb-4" aria-label="Your balance">
         <div className="pass-main">
           <p className="pass-kicker">{s.ownerBalance > 0n ? "You're owed" : s.ownerBalance < 0n ? "You owe" : "All square"}</p>
-          <RollingMoney minor={s.ownerBalance < 0n ? -s.ownerBalance : s.ownerBalance} currency={trip.baseCurrency} className="pass-amount block" />
+          <RollingMoney minor={s.ownerBalance < 0n ? -s.ownerBalance : s.ownerBalance} currency={trip.baseCurrency} className={`pass-amount block ${amountSizeClass(s.ownerBalance, trip.baseCurrency)}`} />
           <p className="pass-kicker mt-2">{dateRange(trip)}</p>
         </div>
         <div className="pass-stub">
           <span className="pass-kicker">Spent</span>
-          <RollingMoney minor={s.totalSpent} currency={trip.baseCurrency} className="display text-[17px] font-bold" />
+          <RollingMoney minor={s.totalSpent} currency={trip.baseCurrency} short className="display text-[17px] font-bold" />
           <span className="pass-kicker mt-2">{live.length} {live.length === 1 ? "expense" : "expenses"}</span>
         </div>
-        {s.settled && celebrate ? <span className="stamp" aria-label="Trip settled">Settled</span> : null}
+        {s.settled ? <span className={`stamp ${celebrate ? "" : "stamp-static"}`} aria-label="Trip settled">Settled</span> : null}
       </section>
 
       <div className="mb-4">
@@ -106,18 +145,72 @@ export function TripView({ tripId }: { tripId: string }) {
           label="Trip sections"
           value={tab}
           onChange={setTab}
-          options={[{ value: "expenses", label: "Expenses" }, { value: "balances", label: "Balances" }, { value: "people", label: `People · ${members.length}` }]}
+          options={[
+            { value: "expenses", label: "Expenses" },
+            { value: "balances", label: "Balances" },
+            { value: "insights", label: "Insights" },
+            { value: "people", label: `People ${members.length}` },
+          ]}
         />
       </div>
 
       {tab === "expenses" ? (
-        live.length === 0 ? (
-          <Empty title="Log the first one" body="Tap + to add an expense. It saves instantly, even with no signal." />
-        ) : (
-          <ExpenseList expenses={live} trip={trip} pending={data.pending} nameOf={nameOf} onOpen={(e) => setEditing(e)} />
-        )
+        <>
+          {provisional > 0 ? (
+            <div className="mb-3 flex items-center gap-3 rounded-xl border border-line bg-card p-3 text-[14px]">
+              <p className="flex-1">
+                {provisional} {provisional === 1 ? "expense uses" : "expenses use"} a rate saved offline.
+                {online ? "" : " Update it once you have signal."}
+              </p>
+              {online ? (
+                <button className="btn btn-quiet min-h-[38px] shrink-0 px-3 text-[14px]" disabled={refreshing} onClick={() => void updateRates()}>
+                  {refreshing ? "Updating…" : "Use official rates"}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {live.length === 0 ? (
+            <Empty title="Log the first one" body="Tap + to add an expense. It saves instantly, even with no signal." />
+          ) : (
+            <>
+              {live.length > 4 ? (
+                <div className="mb-3 space-y-2">
+                  <div className="field-icon">
+                    <Search size={16} />
+                    <input ref={searchRef} className="field" type="search" placeholder="Search expenses" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search expenses" enterKeyHint="search" />
+                  </div>
+                  {usedCategories.length > 1 ? (
+                    <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+                      {usedCategories.map((c) => (
+                        <button key={c.id} type="button" className="chip" aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? null : c.id)}>
+                          <c.Icon size={15} /> {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {filtered ? (
+                <div className="mb-3 flex items-center justify-between px-1 text-[13px] text-muted">
+                  <span>
+                    {shown.length} {shown.length === 1 ? "match" : "matches"} · <Money minor={shown.reduce((x, e) => x + BigInt(e.baseAmount), 0n)} currency={trip.baseCurrency} />
+                  </span>
+                  <button className="flex items-center gap-1 text-brand" onClick={() => { setQuery(""); setCat(null); }}><X size={14} /> Clear</button>
+                </div>
+              ) : null}
+              {shown.length === 0 ? (
+                <Empty title="Nothing matches" body="Try another word, or clear the filter." />
+              ) : (
+                <ExpenseList expenses={shown} trip={trip} pending={data.pending} nameOf={nameOf} onOpen={(e) => setEditing(e)} />
+              )}
+            </>
+          )}
+        </>
       ) : tab === "balances" ? (
         <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} summary={s} />
+      ) : tab === "insights" ? (
+        <InsightsPanel trip={trip} members={data.members} expenses={data.expenses} settlements={data.settlements} summary={s} onEditTrip={() => setEditTrip(true)} />
       ) : (
         <PeoplePanel trip={trip} members={members} balances={s.balances} pending={data.pending} />
       )}
@@ -131,6 +224,7 @@ export function TripView({ tripId }: { tripId: string }) {
         onClose={() => setEditing(undefined)}
         trip={trip}
         members={members}
+        allMembers={data.members}
         expense={editing ?? null}
         lastExpense={live[0] ?? null}
       />
@@ -172,6 +266,7 @@ function ExpenseList({ expenses, trip, pending, nameOf, onOpen }: {
           </section>
         );
       })}
+      <p className="pb-2 text-center text-[12px] text-muted">Swipe left to delete, right to copy to today.</p>
     </div>
   );
 }
@@ -193,7 +288,7 @@ function SwipeRow({ expense: e, trip, unsynced, payer, onOpen }: {
     } else if (dx > 90) {
       haptic(15);
       void duplicateExpense(e.id).then((id) => {
-        if (id) toast(`Duplicated for today`, { label: "Undo", run: () => void setExpenseDeleted(id, true) });
+        if (id) toast(`Copied to today`, { label: "Undo", run: () => void setExpenseDeleted(id, true) });
       });
     }
     setDx(0);
@@ -203,7 +298,7 @@ function SwipeRow({ expense: e, trip, unsynced, payer, onOpen }: {
   return (
     <li className="swipe-wrap">
       <div className="swipe-under" style={{ background: dx < 0 ? "var(--danger)" : "var(--brand)", color: "var(--on-brand)" }} aria-hidden>
-        <span>{dx > 0 ? "Duplicate" : ""}</span>
+        <span>{dx > 0 ? "Copy to today" : ""}</span>
         <span>{dx < 0 ? "Delete" : ""}</span>
       </div>
       <div
@@ -224,22 +319,22 @@ function SwipeRow({ expense: e, trip, unsynced, payer, onOpen }: {
         onPointerCancel={() => { setDx(0); start.current = null; }}
         role="button"
         tabIndex={0}
-        onKeyDown={(ev) => { if (ev.key === "Enter") onOpen(); }}
-        aria-label={`${e.title}, ${e.originalCurrency} ${e.originalAmount}`}
+        onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onOpen(); } }}
+        aria-label={`${e.title}, ${spokenMoney(e.originalAmount, e.originalCurrency)}, paid by ${payer}${unsynced ? ", not synced yet" : ""}`}
       >
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><cat.Icon size={18} /></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">{e.title}</span>
           <span className="block truncate text-[13px] text-muted">
             {payer} paid · {people} {people === 1 ? "person" : "people"}
-            {e.fxMethod === "provisional" ? <span className="text-owe"> · rate to check</span> : null}
+            {e.fxMethod === "provisional" ? <span className="text-owe"> · offline rate</span> : null}
           </span>
         </span>
         <span className="text-right">
           <Money minor={e.originalAmount} currency={e.originalCurrency} className="block font-semibold" />
           {e.originalCurrency !== trip.baseCurrency ? <Money minor={e.baseAmount} currency={trip.baseCurrency} className="block text-[12px] text-muted" /> : null}
         </span>
-        {unsynced ? <CloudOff size={14} className="shrink-0 text-muted" aria-label="Not synced yet" /> : null}
+        {unsynced ? <CloudOff size={14} className="shrink-0 text-muted" aria-hidden /> : null}
       </div>
     </li>
   );
@@ -250,14 +345,29 @@ function EditTripSheet({ open, onClose, trip, hasExpenses }: { open: boolean; on
   const [start, setStart] = useState(trip.startDate ?? "");
   const [end, setEnd] = useState(trip.endDate ?? "");
   const [currency, setCurrency] = useState(trip.baseCurrency);
-  useEffect(() => {
-    if (open) { setName(trip.name); setStart(trip.startDate ?? ""); setEnd(trip.endDate ?? ""); setCurrency(trip.baseCurrency); }
-  }, [open, trip]);
+  const [budget, setBudget] = useState("");
+  const [busy, submit] = useSubmit();
 
-  async function save() {
-    await updateTrip(trip.id, { name: name.trim(), startDate: start || null, endDate: end || null, baseCurrency: hasExpenses ? trip.baseCurrency : currency });
+  // Fill the form only when the sheet opens, so a background sync can't wipe what you're typing.
+  useEffect(() => {
+    if (!open) return;
+    setName(trip.name); setStart(trip.startDate ?? ""); setEnd(trip.endDate ?? ""); setCurrency(trip.baseCurrency);
+    setBudget(trip.budget ? toDecimalString(BigInt(trip.budget), trip.baseCurrency).replace(/\.0+$/, "") : "");
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cur = hasExpenses ? trip.baseCurrency : currency;
+  const budgetMinor = budget.trim() ? parseAmount(budget, cur) : null;
+  const budgetOk = !budget.trim() || (budgetMinor !== null && budgetMinor > 0n);
+  const datesOk = !start || !end || end >= start;
+
+  const save = () => submit(async () => {
+    await updateTrip(trip.id, {
+      name: name.trim(), startDate: start || null, endDate: end || null, baseCurrency: cur,
+      budget: budgetMinor && budgetMinor > 0n ? budgetMinor.toString() : null,
+    });
+    toast("Trip saved");
     onClose();
-  }
+  });
   async function remove() {
     if (!window.confirm(`Delete ${trip.name}? This removes it from all your devices.`)) return;
     await updateTrip(trip.id, { deleted: true });
@@ -266,13 +376,17 @@ function EditTripSheet({ open, onClose, trip, hasExpenses }: { open: boolean; on
   }
 
   return (
-    <Sheet open={open} onClose={onClose} title="Edit trip" footer={<button className="btn btn-primary w-full" disabled={!name.trim()} onClick={() => void save()}>Save changes</button>}>
+    <Sheet open={open} onClose={onClose} title="Edit trip" footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !budgetOk || !datesOk || busy} onClick={() => void save()}>Save changes</button>}>
       <label className="label" htmlFor="et-name">Trip name</label>
       <input id="et-name" className="field" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
       <div className="mt-4 grid grid-cols-2 gap-3">
         <div><label className="label" htmlFor="et-start">Starts</label><input id="et-start" className="field" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></div>
         <div><label className="label" htmlFor="et-end">Ends</label><input id="et-end" className="field" type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)} /></div>
       </div>
+      {!datesOk ? <p className="mt-1 text-[13px] text-danger">The end date is before the start date.</p> : null}
+      <label className="label mt-4" htmlFor="et-budget">Budget (optional)</label>
+      <input id="et-budget" className="field num" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value.replace(/[^\d.,]/g, ""))} placeholder={`Total for the trip, in ${cur}`} />
+      {!budgetOk ? <p className="mt-1 text-[13px] text-danger">Enter an amount like 50000.</p> : null}
       <label className="label mt-4" htmlFor="et-cur">Settle up in</label>
       <select id="et-cur" className="field" value={currency} disabled={hasExpenses} onChange={(e) => setCurrency(e.target.value)}>
         {COMMON_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
@@ -282,5 +396,3 @@ function EditTripSheet({ open, onClose, trip, hasExpenses }: { open: boolean; on
     </Sheet>
   );
 }
-
-

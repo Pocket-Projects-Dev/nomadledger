@@ -6,6 +6,8 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - Equal, exact, percentage and share splits, in any currency, with daily exchange rates
 - Fewest-payments settle-up, UPI links and QR codes, WhatsApp payment requests
 - A double-entry ledger in the database that refuses anything that doesn't add up to zero
+- Budgets with a daily allowance, spending insights, and the hidden cost of card and forex markups
+- A personal pay page for every friend, WhatsApp reminders, and a spreadsheet export
 
 **To deploy, follow [SETUP_GUIDE.md](SETUP_GUIDE.md).** No terminal needed.
 
@@ -14,6 +16,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | Path | What it is |
 | --- | --- |
 | `database/migrations/` | SQL to paste into Supabase, in number order |
+| `database/health/` | Read-only health check to run in Supabase any time |
 | `src/lib/money`, `src/lib/ledger` | Money maths and splitting (pure, tested) |
 | `src/lib/sync` | Outbox rules, sync engine, shared contract |
 | `src/lib/local` | The on-device database and every write the app makes |
@@ -21,7 +24,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | `src/app/g/[token]` | The view-only page friends see |
 | `src/components` | Screens |
 | `public/sw.js` | Service worker that makes the app open offline |
-| `docs/` | Decisions and backup copies of hidden files |
+| `docs/` | How to update (UPDATING.md), what changed (CHANGELOG.md), decisions, hidden-file backups |
 
 ## Checks
 

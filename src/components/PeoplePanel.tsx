@@ -1,17 +1,18 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Copy, Link2, UserPlus } from "lucide-react";
-import { enableShare, removeMember, revokeShare, saveMember } from "@/lib/local/repo";
+import { addMembers, enableShare, removeMember, revokeShare, saveMember } from "@/lib/local/repo";
+import { guestLink } from "@/lib/share/messages";
 import type { LocalMember, LocalTrip } from "@/lib/local/types";
 import { isValidUpiId } from "@/lib/upi";
-import { Avatar, Money, Sheet, toast } from "./ui";
+import { Avatar, Money, Sheet, toast, useSubmit } from "./ui";
 
 export function PeoplePanel({ trip, members, balances, pending }: {
   trip: LocalTrip; members: LocalMember[]; balances: Record<string, bigint>; pending: Set<string>;
 }) {
   const [edit, setEdit] = useState<LocalMember | null | undefined>(undefined);
   const [qr, setQr] = useState<string | null>(null);
-  const link = trip.shareToken && typeof window !== "undefined" ? `${window.location.origin}/g/${trip.shareToken}` : null;
+  const link = trip.shareToken && typeof window !== "undefined" ? guestLink(window.location.origin, trip.shareToken) : null;
   const shareSynced = link && !pending.has(`trip:${trip.id}`);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export function PeoplePanel({ trip, members, balances, pending }: {
             );
           })}
         </ul>
-        <button className="btn btn-quiet mt-3 w-full" onClick={() => setEdit(null)}><UserPlus size={17} /> Add person</button>
+        <button className="btn btn-quiet mt-3 w-full" onClick={() => setEdit(null)}><UserPlus size={17} /> Add people</button>
         <p className="mt-2 text-[12px] text-muted">People don&apos;t need the app or an account. Only you can add or change expenses.</p>
       </section>
 
@@ -49,7 +50,7 @@ export function PeoplePanel({ trip, members, balances, pending }: {
         <h2 className="display mb-2 text-[18px] font-bold">Share a view-only link</h2>
         {!link ? (
           <>
-            <p className="mb-3 text-[14px] text-muted">Anyone with the link can see balances and pay you by UPI. They can&apos;t change anything.</p>
+            <p className="mb-3 text-[14px] text-muted">Anyone with the link can see balances and pay by UPI. Each person also gets their own page with just their amount. Nobody can change anything.</p>
             <button className="btn btn-quiet w-full" onClick={() => void enableShare(trip.id)}><Link2 size={17} /> Create link</button>
           </>
         ) : (
@@ -66,31 +67,59 @@ export function PeoplePanel({ trip, members, balances, pending }: {
         )}
       </section>
 
-      <MemberSheet open={edit !== undefined} onClose={() => setEdit(undefined)} trip={trip} member={edit ?? null} balance={edit ? balances[edit.id] ?? 0n : 0n} />
+      <MemberSheet open={edit !== undefined} onClose={() => setEdit(undefined)} trip={trip} member={edit ?? null} balance={edit ? balances[edit.id] ?? 0n : 0n} existingNames={members.map((m) => m.displayName.trim().toLowerCase())} />
     </div>
   );
 }
 
-function MemberSheet({ open, onClose, trip, member, balance }: { open: boolean; onClose: () => void; trip: LocalTrip; member: LocalMember | null; balance: bigint }) {
+function MemberSheet({ open, onClose, trip, member, balance, existingNames }: {
+  open: boolean; onClose: () => void; trip: LocalTrip; member: LocalMember | null; balance: bigint; existingNames: string[];
+}) {
   const [name, setName] = useState("");
   const [upi, setUpi] = useState("");
+  const [busy, submit] = useSubmit();
   useEffect(() => { if (open) { setName(member?.displayName ?? ""); setUpi(member?.upiId ?? ""); } }, [open, member]);
   const upiOk = !upi.trim() || isValidUpiId(upi);
+  const many = !member && name.includes(",");
+  // Each new name once, ignoring case, and never someone already in the trip.
+  const names = many
+    ? name.split(",").map((n) => n.trim()).filter(Boolean).filter((n, i, all) =>
+        all.findIndex((x) => x.toLowerCase() === n.toLowerCase()) === i && !existingNames.includes(n.toLowerCase()))
+    : [];
 
-  async function save() {
-    await saveMember({ id: member?.id, tripId: trip.id, displayName: name, upiId: upi.trim() || null });
-    toast(member ? "Saved" : `Added ${name.trim()}`);
+  const save = () => submit(async () => {
+    if (many) {
+      const added = await addMembers(trip.id, names);
+      toast(added === 0 ? "They're already in this trip" : `Added ${added} ${added === 1 ? "person" : "people"}`);
+    } else {
+      await saveMember({ id: member?.id, tripId: trip.id, displayName: name, upiId: upi.trim() || null });
+      toast(member ? "Saved" : `Added ${name.trim()}`);
+    }
     onClose();
-  }
+  });
 
   return (
     <Sheet open={open} onClose={onClose} title={member ? "Edit person" : "Add person"}
-      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !upiOk} onClick={() => void save()}>{member ? "Save" : "Add to trip"}</button>}>
+      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !upiOk || busy || (many && names.length === 0)} onClick={() => void save()}>{member ? "Save" : many ? (names.length === 0 ? "Already in the trip" : `Add ${names.length} ${names.length === 1 ? "person" : "people"}`) : "Add to trip"}</button>}>
       <label className="label" htmlFor="m-name">Name</label>
-      <input id="m-name" className="field" autoFocus maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Bala" />
-      <label className="label mt-4" htmlFor="m-upi">UPI ID (optional)</label>
-      <input id="m-upi" className="field" value={upi} onChange={(e) => setUpi(e.target.value)} placeholder="name@okhdfcbank" autoCapitalize="off" autoCorrect="off" />
-      {!upiOk ? <p className="mt-1 text-[13px] text-danger">That doesn&apos;t look like a UPI ID (name@bank).</p> : <p className="mt-1 text-[13px] text-muted">Used for one-tap UPI payments to this person.</p>}
+      <input id="m-name" className="field" autoFocus maxLength={member ? 60 : 600} value={name} onChange={(e) => setName(e.target.value)} placeholder={member ? "Bala" : "Bala, Chitra, Dev"} />
+      {!member ? <p className="mt-1 text-[13px] text-muted">Adding several? Separate names with commas.</p> : null}
+      {!many ? (
+        <>
+          <label className="label mt-4" htmlFor="m-upi">UPI ID (optional)</label>
+          <input id="m-upi" className="field" value={upi} onChange={(e) => setUpi(e.target.value)} placeholder="name@okhdfcbank" autoCapitalize="off" autoCorrect="off" />
+          {!upiOk ? <p className="mt-1 text-[13px] text-danger">That doesn&apos;t look like a UPI ID (name@bank).</p> : <p className="mt-1 text-[13px] text-muted">Used for one-tap UPI payments to this person.</p>}
+        </>
+      ) : null}
+      {member && !member.isOwner && trip.shareToken ? (
+        <button
+          type="button"
+          className="btn btn-quiet mt-4 w-full"
+          onClick={() => { void navigator.clipboard?.writeText(guestLink(window.location.origin, trip.shareToken!, member.id)); toast(`${member.displayName}'s link copied`); }}
+        >
+          <Copy size={16} /> Copy {member.displayName}&apos;s personal link
+        </button>
+      ) : null}
       {member && !member.isOwner ? (
         <button
           className="btn btn-danger mt-6 w-full"

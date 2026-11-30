@@ -4,18 +4,28 @@ import { putServerRow } from "../local/repo";
 import { historyFromRow, localFromRow } from "../local/rows";
 import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "../local/types";
 import { getBrowserSupabase } from "../supabase/client";
-import { afterApplied, backoffDelay } from "./outbox";
-import type { OpResult, PullResponse } from "./schema";
+import { afterApplied, backoffDelay, isTransientError } from "./outbox";
+import type { PullResponse, PushResponse } from "./schema";
+import { REQUIRED_MIGRATION_FILE, REQUIRED_SCHEMA_VERSION } from "./version";
 
 export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed_out";
-export type EngineState = { status: SyncStatus; lastSyncedAt: string | null; lastError: string | null };
+export type EngineState = {
+  status: SyncStatus;
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  /** Changes held back for now (waiting on something else to sync); retried automatically. */
+  waiting: number;
+  /** A setup problem worth showing even when sync works (e.g. a migration not run). */
+  notice: string | null;
+};
 
 class AuthError extends Error {}
+class HaltError extends Error {}
 
 const BATCH = 50;
 
 class SyncEngine {
-  private state: EngineState = { status: "idle", lastSyncedAt: null, lastError: null };
+  private state: EngineState = { status: "idle", lastSyncedAt: null, lastError: null, waiting: 0, notice: null };
   private listeners = new Set<() => void>();
   private started = false;
   private running = false;
@@ -23,6 +33,8 @@ class SyncEngine {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private interval: ReturnType<typeof setInterval> | null = null;
   private attempt = 0;
+  private waitAttempt = 0;
+  private checkedSchema = false;
   private cleanup: Array<() => void> = [];
 
   subscribe = (fn: () => void) => {
@@ -41,12 +53,13 @@ class SyncEngine {
     this.started = true;
     const last = await getMeta<string>("lastSyncedAt");
     this.set({ lastSyncedAt: last ?? null, status: navigator.onLine ? "idle" : "offline" });
+    await this.requeueTransientRejections();
 
     const on = (target: EventTarget, ev: string, fn: () => void) => {
       target.addEventListener(ev, fn);
       this.cleanup.push(() => target.removeEventListener(ev, fn));
     };
-    on(window, "online", () => { this.attempt = 0; this.requestSync(0); });
+    on(window, "online", () => { this.attempt = 0; this.waitAttempt = 0; this.requestSync(0); });
     on(window, "offline", () => this.set({ status: "offline" }));
     on(document, "visibilitychange", () => { if (document.visibilityState === "visible") this.requestSync(0); });
     on(window, "nl:write", () => this.requestSync(2000));
@@ -88,12 +101,15 @@ class SyncEngine {
     this.running = true;
     this.set({ status: "syncing", lastError: null });
     try {
-      await this.push();
+      const waiting = await this.push();
       await this.pull();
       const now = new Date().toISOString();
       await setMeta("lastSyncedAt", now);
       this.attempt = 0;
-      this.set({ status: "idle", lastSyncedAt: now });
+      this.set({ status: "idle", lastSyncedAt: now, waiting });
+      if (waiting > 0) this.requestSync(backoffDelay(this.waitAttempt++));
+      else this.waitAttempt = 0;
+      void this.checkSchema();
     } catch (e) {
       if (e instanceof AuthError) {
         this.set({ status: "signed_out", lastError: "Sign in again to sync. Your changes are safe on this device." });
@@ -109,11 +125,42 @@ class SyncEngine {
     }
   }
 
-  private async push() {
+  /** Older versions marked temporary server problems as permanent refusals. Give those another go. */
+  private async requeueTransientRejections() {
     const db = getDb();
+    const stuck = await db.outbox.where("status").equals("rejected").toArray();
+    const transient = stuck.filter((r) => isTransientError(r.lastError));
+    if (transient.length === 0) return;
+    await db.outbox.bulkPut(transient.map((r) => ({ ...r, status: "pending" as const, lastError: null })));
+  }
+
+  /** Once per app start: warn if the database is behind this version of the app. */
+  private async checkSchema() {
+    if (this.checkedSchema) return;
+    try {
+      const res = await fetch("/api/health", { cache: "no-store", credentials: "same-origin" });
+      if (!res.ok) return;
+      this.checkedSchema = true;
+      const body = (await res.json()) as { schemaVersion: number | null };
+      const v = body.schemaVersion ?? 3;
+      this.set({
+        notice: v < REQUIRED_SCHEMA_VERSION
+          ? `Your database is on version ${v}; this app needs ${REQUIRED_SCHEMA_VERSION}. Run ${REQUIRED_MIGRATION_FILE} in the Supabase SQL Editor. Budgets and card-markup details won't save to the server until then.`
+          : null,
+      });
+    } catch {
+      /* try again next start */
+    }
+  }
+
+  /** Sends queued changes. Returns how many are being held back to retry later. */
+  private async push(): Promise<number> {
+    const db = getDb();
+    const heldBack = new Set<string>(); // retried this run: don't resend them in a loop
     for (let round = 0; round < 40; round++) {
-      const batch = (await db.outbox.where("status").equals("pending").sortBy("createdAt")).slice(0, BATCH);
-      if (batch.length === 0) return;
+      const all = await db.outbox.where("status").equals("pending").sortBy("createdAt");
+      const batch = all.filter((r) => !heldBack.has(r.entityKey)).slice(0, BATCH);
+      if (batch.length === 0) break;
 
       const ops = batch.map((r) => ({
         opId: r.opId, entity: r.entity, entityId: r.entityId, baseVersion: r.baseVersion,
@@ -127,22 +174,18 @@ class SyncEngine {
         credentials: "same-origin",
       });
       if (res.status === 401) throw new AuthError();
-      if (res.status === 400) {
+      if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
-        await db.transaction("rw", db.outbox, async () => {
-          for (const r of batch) await db.outbox.put({ ...r, status: "rejected", attempts: r.attempts + 1, lastError: body.error ?? "Rejected by server" });
-        });
-        continue;
+        throw new HaltError(body.error ?? `Server error ${res.status}`);
       }
-      if (!res.ok) throw new Error(`Server error ${res.status}`);
 
-      const { results } = (await res.json()) as { results: OpResult[] };
+      const { results, halted } = (await res.json()) as PushResponse;
       const byOp = new Map(results.map((r) => [r.opId, r]));
 
       await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements], async () => {
         for (const sent of batch) {
           const r = byOp.get(sent.opId);
-          if (!r) continue;
+          if (!r) continue; // not reached (batch halted): stays pending, untouched
           const current = await db.outbox.get(sent.entityKey);
 
           if (r.status === "applied" || r.status === "duplicate") {
@@ -161,12 +204,19 @@ class SyncEngine {
               entityKey: sent.entityKey, entity: sent.entity, entityId: sent.entityId, tripId: sent.tripId,
               serverVersion: r.version ?? 0, serverRow: r.row ?? {}, detectedAt: new Date().toISOString(),
             });
+          } else if (r.status === "retry") {
+            heldBack.add(sent.entityKey);
+            if (current && current.opId === sent.opId) {
+              await db.outbox.put({ ...current, attempts: current.attempts + 1, lastError: r.error ?? "Waiting to retry" });
+            }
           } else if (current && current.opId === sent.opId) {
             await db.outbox.put({ ...current, status: "rejected", attempts: current.attempts + 1, lastError: r.error ?? "Rejected" });
           }
         }
       });
+      if (halted) throw new HaltError(halted.reason);
     }
+    return heldBack.size;
   }
 
   private async setVersion(entity: string, id: string, version: number) {
@@ -183,7 +233,10 @@ class SyncEngine {
     for (let page = 0; page < 100; page++) {
       const res = await fetch(`/api/sync/pull?since=${cursor}`, { cache: "no-store", credentials: "same-origin" });
       if (res.status === 401) throw new AuthError();
-      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new HaltError(err.error ?? `Server error ${res.status}`);
+      }
       const body = (await res.json()) as PullResponse;
 
       await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.history, db.outbox, db.meta], async () => {

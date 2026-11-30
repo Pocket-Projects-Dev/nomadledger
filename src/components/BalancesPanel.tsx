@@ -1,12 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowRight, Trash2 } from "lucide-react";
+import { ArrowRight, BellRing, Share2, Trash2 } from "lucide-react";
+import { v4 as uuidv4 } from "uuid";
 import { saveSettlement, setSettlementDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
+import { groupSummaryText, guestLink, reminderText, upiNote } from "@/lib/share/messages";
+import { shareText, whatsappUrl } from "@/lib/share/device";
 import type { TripSummary } from "@/lib/ledger/summary";
 import type { LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
 import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
-import { Avatar, Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast } from "./ui";
+import { Avatar, Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 
 type Pending = { from: string; to: string; amount: bigint };
 
@@ -17,6 +20,36 @@ export function BalancesPanel({ trip, members, allMembers, settlements, summary 
   const member = (id: string) => allMembers.find((m) => m.id === id);
   const label = (id: string) => (member(id)?.isOwner ? "You" : member(id)?.displayName ?? "Someone");
   const paid = settlements.filter((s) => !s.deleted).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  const plainName = (id: string) => member(id)?.displayName ?? "Someone";
+
+  /**
+   * Personal links need the trip's share link; create it on first use (it works once the trip syncs).
+   * Synchronous on purpose: iPhone Safari only opens WhatsApp or the share sheet straight from a tap.
+   */
+  function shareToken(): string {
+    if (trip.shareToken) return trip.shareToken;
+    const token = uuidv4();
+    void updateTrip(trip.id, { shareToken: token });
+    toast("Share link created. It starts working once this trip syncs.");
+    return token;
+  }
+
+  function remind(debtorId: string) {
+    const debtor = member(debtorId);
+    if (!debtor) return;
+    const text = reminderText({
+      trip, member: debtor, owes: summary.transfers.filter((t) => t.from === debtorId), nameOf: plainName,
+      link: guestLink(window.location.origin, shareToken(), debtorId),
+    });
+    window.open(whatsappUrl(text), "_blank", "noopener");
+  }
+
+  async function shareAll() {
+    const token = shareToken();
+    const text = groupSummaryText({ trip, transfers: summary.transfers, totalSpent: summary.totalSpent, nameOf: plainName, link: guestLink(window.location.origin, token) });
+    const r = await shareText(text, trip.name);
+    if (r === "copied") toast("Copied. Paste it in your group chat.");
+  }
 
   return (
     <div className="space-y-6">
@@ -41,11 +74,19 @@ export function BalancesPanel({ trip, members, allMembers, settlements, summary 
                   <span className="font-semibold">{label(t.to)}</span>
                   <Money minor={t.amount} currency={trip.baseCurrency} className="block text-[15px]" />
                 </span>
+                {!member(t.from)?.isOwner ? (
+                  <button className="grid size-[38px] shrink-0 place-items-center rounded-xl border border-line text-muted" onClick={() => remind(t.from)} aria-label={`Remind ${plainName(t.from)} on WhatsApp`}>
+                    <BellRing size={17} />
+                  </button>
+                ) : null}
                 <button className="btn btn-primary min-h-[38px] px-3 text-[14px]" onClick={() => setSettle({ from: t.from, to: t.to, amount: t.amount })}>Settle</button>
               </li>
             ))}
           </ul>
         )}
+        {summary.transfers.length > 0 ? (
+          <button className="btn btn-quiet mt-3 w-full" onClick={() => void shareAll()}><Share2 size={16} /> Send everyone their amounts</button>
+        ) : null}
         {trip.simplifyDebts && summary.transfers.length > 0 ? (
           <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Everyone ends up exactly where their own balance says.</p>
         ) : null}
@@ -107,6 +148,7 @@ function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | n
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<LocalSettlement["method"]>("upi");
   const [qr, setQr] = useState<string | null>(null);
+  const [busy, submit] = useSubmit();
 
   const from = members.find((m) => m.id === pending?.from);
   const to = members.find((m) => m.id === pending?.to);
@@ -115,7 +157,7 @@ function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | n
   const youPay = !!from?.isOwner;
   const youReceive = !!to?.isOwner;
   const upiLink = isInr && to?.upiId && minor > 0n
-    ? buildUpiLink({ upiId: to.upiId, name: to.displayName, amount: toDecimalString(minor, "INR"), note: trip.name })
+    ? buildUpiLink({ upiId: to.upiId, name: to.displayName, amount: toDecimalString(minor, "INR"), note: upiNote(trip) })
     : null;
 
   useEffect(() => {
@@ -131,22 +173,29 @@ function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | n
 
   if (!pending || !from || !to) return null;
 
-  const request = `Hi ${from.displayName}, your share for ${trip.name} is ${formatMoney(minor, trip.baseCurrency)}.${to.upiId ? ` UPI: ${to.upiId}` : ""}${upiLink ? `\n${upiLink}` : ""}`;
+  // WhatsApp doesn't make upi:// links tappable, so the request carries their personal web link instead.
+  const request = reminderText({
+    trip, member: from, owes: [{ from: from.id, to: to.id, amount: minor }],
+    nameOf: (id) => members.find((m) => m.id === id)?.displayName ?? "me",
+    link: trip.shareToken ? guestLink(window.location.origin, trip.shareToken, from.id) : null,
+  }) + (to.upiId && !trip.shareToken ? `\nUPI: ${to.upiId}` : "");
+  const over = minor > pending.amount;
 
-  async function record() {
+  const record = () => submit(async () => {
     if (minor <= 0n || !pending) return;
     await saveSettlement({ tripId: trip.id, fromMemberId: pending.from, toMemberId: pending.to, amount: minor.toString(), method, note: null, localDate: todayLocal() });
     haptic(20);
     toast(`Recorded: ${from!.isOwner ? "You" : from!.displayName} paid ${to!.isOwner ? "you" : to!.displayName}`);
     onClose();
-  }
+  });
 
   return (
     <Sheet open onClose={onClose} title={youReceive ? `${from.displayName} pays you` : youPay ? `You pay ${to.displayName}` : `${from.displayName} pays ${to.displayName}`}
-      footer={<button className="btn btn-primary w-full" disabled={minor <= 0n} onClick={() => void record()}>{youReceive ? "Record payment received" : "Record payment"}</button>}>
+      footer={<button className="btn btn-primary w-full" disabled={minor <= 0n || busy} onClick={() => void record()}>{youReceive ? "Record payment received" : "Record payment"}</button>}>
       <label className="label" htmlFor="settle-amount">Amount ({trip.baseCurrency})</label>
       <input id="settle-amount" className="field num text-[20px] font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
       {minor > 0n && minor < pending.amount ? <p className="mt-1 text-[13px] text-muted">Partial payment. The rest stays as a balance.</p> : null}
+      {over ? <p className="mt-1 text-[13px] text-owe">That&apos;s {formatMoney(minor - pending.amount, trip.baseCurrency)} more than owed. The extra flips the balance the other way.</p> : null}
 
       <p className="label mt-4">How</p>
       <Segmented label="Payment method" value={method} onChange={setMethod} options={[{ value: "upi", label: "UPI" }, { value: "cash", label: "Cash" }, { value: "bank", label: "Bank" }, { value: "other", label: "Other" }]} />

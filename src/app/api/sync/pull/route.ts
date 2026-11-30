@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getServerSupabase, requireUserId } from "@/lib/supabase/server";
+import { getServerSupabase, requireUser } from "@/lib/supabase/server";
+import { classifyDbError } from "@/lib/sync/classify";
 import type { PullResponse } from "@/lib/sync/schema";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,8 @@ const TABLES = ["trips", "members", "expenses", "settlements", "entity_history"]
 
 export async function GET(req: NextRequest) {
   const supabase = await getServerSupabase();
-  if (!(await requireUserId(supabase))) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  const auth = await requireUser(supabase);
+  if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
   const since = Math.max(0, Number(req.nextUrl.searchParams.get("since") ?? 0) || 0);
 
@@ -18,7 +20,10 @@ export async function GET(req: NextRequest) {
     TABLES.map((t) => supabase.from(t).select("*").gt("server_seq", since).order("server_seq", { ascending: true }).limit(LIMIT)),
   );
   const failed = results.find((r) => r.error);
-  if (failed?.error) return NextResponse.json({ error: failed.error.message }, { status: 500 });
+  if (failed?.error) {
+    const v = classifyDbError(failed.error);
+    return NextResponse.json({ error: v.message }, { status: v.kind === "reject" ? 500 : 503 });
+  }
 
   const rows = results.map((r) => (r.data ?? []) as Record<string, unknown>[]);
   const seqOf = (row: Record<string, unknown>) => Number(row.server_seq);
