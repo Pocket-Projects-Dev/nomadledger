@@ -14,6 +14,9 @@ import { ExpenseSheet } from "./ExpenseSheet";
 import { BalancesPanel } from "./BalancesPanel";
 import { PeoplePanel } from "./PeoplePanel";
 import { InsightsPanel } from "./InsightsPanel";
+import { CardPanel } from "./CardPanel";
+import { topupTransfers, walletState } from "@/lib/ledger/wallets";
+import { CreditCard } from "lucide-react";
 import { CATEGORIES, categoryOf } from "./categories";
 import { navigate } from "./nav";
 
@@ -27,15 +30,17 @@ const isTyping = (t: EventTarget | null) => {
 export function TripView({ tripId }: { tripId: string }) {
   const data = useLiveQuery(async () => {
     const db = getDb();
-    const [trip, members, expenses, settlements, pendingKeys, claims] = await Promise.all([
+    const [trip, members, expenses, settlements, pendingKeys, claims, wallets, topups] = await Promise.all([
       db.trips.get(tripId),
       db.members.where("tripId").equals(tripId).toArray(),
       db.expenses.where("tripId").equals(tripId).toArray(),
       db.settlements.where("tripId").equals(tripId).toArray(),
       db.outbox.where("tripId").equals(tripId).primaryKeys(),
       db.claims.where("tripId").equals(tripId).toArray(),
+      db.wallets.where("tripId").equals(tripId).toArray(),
+      db.topups.where("tripId").equals(tripId).toArray(),
     ]);
-    return { trip, members, expenses, settlements, claims, pending: new Set(pendingKeys as string[]) };
+    return { trip, members, expenses, settlements, claims, wallets, topups, pending: new Set(pendingKeys as string[]) };
   }, [tripId]);
 
   const online = useOnline();
@@ -51,7 +56,7 @@ export function TripView({ tripId }: { tripId: string }) {
   const members = useMemo(() => (data?.members ?? []).filter((m) => !m.deleted), [data]);
   const summary = useMemo(() => {
     if (!data?.trip) return null;
-    return summarise(data.trip, data.members, data.expenses, data.settlements);
+    return summarise(data.trip, data.members, data.expenses, data.settlements, topupTransfers(data.topups, data.wallets));
   }, [data]);
 
   // Warm the rate cache for this trip's currencies while there's signal.
@@ -97,6 +102,8 @@ export function TripView({ tripId }: { tripId: string }) {
     const m = data.members.find((x) => x.id === id);
     return m?.isOwner ? "You" : m?.displayName ?? "Someone";
   };
+  const liveWallets = data.wallets.filter((w) => !w.deleted);
+  const payerLabel = (e: LocalExpense) => (e.walletId ? data.wallets.find((w) => w.id === e.walletId)?.name ?? "Card" : nameOf(e.payerMemberId));
   const provisional = live.filter((e) => e.fxMethod === "provisional").length;
   const toConfirm = data.claims.filter((c) => c.status === "pending");
 
@@ -158,6 +165,18 @@ export function TripView({ tripId }: { tripId: string }) {
 
       {tab === "expenses" ? (
         <>
+          {liveWallets.map((w) => {
+            const st = walletState(w, data.topups, data.expenses, trip.baseCurrency);
+            return (
+              <button key={w.id} className="mb-3 flex w-full items-center gap-3 rounded-xl border border-line bg-card p-3 text-left text-[14px]" onClick={() => setTab("balances")}>
+                <CreditCard size={17} className="shrink-0 text-brand" />
+                <span className="min-w-0 flex-1 truncate">{w.name}</span>
+                <span className={`num font-semibold ${st.left < 0n ? "text-owe" : ""}`}>
+                  <Money minor={st.left < 0n ? -st.left : st.left} currency={trip.baseCurrency} /> {st.left < 0n ? "over" : "left"}
+                </span>
+              </button>
+            );
+          })}
           {toConfirm.length > 0 ? (
             <button className="mb-3 flex w-full items-center gap-3 rounded-xl border border-[var(--accent)] bg-card p-3 text-left text-[14px]" onClick={() => setTab("balances")}>
               <span className="flex-1">{toConfirm.length === 1 ? "A friend says they've paid. Confirm it?" : `${toConfirm.length} friends say they've paid. Confirm them?`}</span>
@@ -210,15 +229,18 @@ export function TripView({ tripId }: { tripId: string }) {
               {shown.length === 0 ? (
                 <Empty title="Nothing matches" body="Try another word, or clear the filter." />
               ) : (
-                <ExpenseList expenses={shown} trip={trip} pending={data.pending} nameOf={nameOf} onOpen={(e) => setEditing(e)} />
+                <ExpenseList expenses={shown} trip={trip} pending={data.pending} payerOf={payerLabel} onOpen={(e) => setEditing(e)} />
               )}
             </>
           )}
         </>
       ) : tab === "balances" ? (
-        <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} claims={toConfirm} summary={s} />
+        <div className="space-y-6">
+          <CardPanel trip={trip} members={members} allMembers={data.members} wallets={data.wallets} topups={data.topups} expenses={data.expenses} />
+          <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} claims={toConfirm} summary={s} />
+        </div>
       ) : tab === "insights" ? (
-        <InsightsPanel trip={trip} members={data.members} expenses={data.expenses} settlements={data.settlements} summary={s} onEditTrip={() => setEditTrip(true)} />
+        <InsightsPanel trip={trip} members={data.members} expenses={data.expenses} settlements={data.settlements} wallets={data.wallets} topups={data.topups} summary={s} onEditTrip={() => setEditTrip(true)} />
       ) : (
         <PeoplePanel trip={trip} members={members} balances={s.balances} pending={data.pending} />
       )}
@@ -235,6 +257,9 @@ export function TripView({ tripId }: { tripId: string }) {
         allMembers={data.members}
         expense={editing ?? null}
         lastExpense={live[0] ?? null}
+        wallets={liveWallets}
+        topups={data.topups}
+        expenses={data.expenses}
       />
       <EditTripSheet open={editTrip} onClose={() => setEditTrip(false)} trip={trip} hasExpenses={live.length > 0} />
     </main>
@@ -247,8 +272,8 @@ function dateRange(t: LocalTrip): string {
   return t.endDate ? `${f(t.startDate)} to ${f(t.endDate)}` : `From ${f(t.startDate)}`;
 }
 
-function ExpenseList({ expenses, trip, pending, nameOf, onOpen }: {
-  expenses: LocalExpense[]; trip: LocalTrip; pending: Set<string>; nameOf: (id: string) => string; onOpen: (e: LocalExpense) => void;
+function ExpenseList({ expenses, trip, pending, payerOf, onOpen }: {
+  expenses: LocalExpense[]; trip: LocalTrip; pending: Set<string>; payerOf: (e: LocalExpense) => string; onOpen: (e: LocalExpense) => void;
 }) {
   const groups = useMemo(() => {
     const map = new Map<string, LocalExpense[]>();
@@ -268,7 +293,7 @@ function ExpenseList({ expenses, trip, pending, nameOf, onOpen }: {
             </div>
             <ul className="space-y-2">
               {items.map((e) => (
-                <SwipeRow key={e.id} expense={e} trip={trip} unsynced={pending.has(`expense:${e.id}`)} payer={nameOf(e.payerMemberId)} onOpen={() => onOpen(e)} />
+                <SwipeRow key={e.id} expense={e} trip={trip} unsynced={pending.has(`expense:${e.id}`)} payer={payerOf(e)} onOpen={() => onOpen(e)} />
               ))}
             </ul>
           </section>

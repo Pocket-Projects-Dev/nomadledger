@@ -24,9 +24,19 @@ export async function POST(req: NextRequest) {
       const { data: trip, error } = await supabase.from("trips").select("base_currency").eq("id", tripId).maybeSingle();
       if (error) return { trip: null, error };
       if (!trip) return { trip: null, error: null };
-      const { data: members, error: mErr } = await supabase.from("members").select("id").eq("trip_id", tripId);
+      const [{ data: members, error: mErr }, { data: wallets, error: wErr }] = await Promise.all([
+        supabase.from("members").select("id").eq("trip_id", tripId),
+        supabase.from("wallets").select("id, holder_member_id").eq("trip_id", tripId),
+      ]);
       if (mErr) return { trip: null, error: mErr };
-      const info: TripInfo = { baseCurrency: trip.base_currency as string, memberIds: new Set((members ?? []).map((m) => m.id as string)) };
+      // Before migration 006 there's no wallets table; that just means no cards.
+      const noWallets = wErr && (wErr.code === "42P01" || wErr.code === "PGRST205" || /does not exist|schema cache/i.test(wErr.message));
+      if (wErr && !noWallets) return { trip: null, error: wErr };
+      const info: TripInfo = {
+        baseCurrency: trip.base_currency as string,
+        memberIds: new Set((members ?? []).map((m) => m.id as string)),
+        wallets: new Map((wallets ?? []).map((w) => [w.id as string, { holder: w.holder_member_id as string }])),
+      };
       return { trip: info, error: null };
     },
     async applyOp(op, entries) {

@@ -1,5 +1,5 @@
 import { toDecimalString } from "../money/money.ts";
-import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "../local/types.ts";
+import type { LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "../local/types.ts";
 import type { TripSummary } from "../ledger/summary.ts";
 
 /** One spreadsheet cell, quoted per RFC 4180 and defused so Excel never runs it as a formula. */
@@ -17,8 +17,11 @@ const row = (cells: Array<string | number | null | undefined>) => cells.map(cell
  */
 export function tripCsv(input: {
   trip: LocalTrip; members: LocalMember[]; expenses: LocalExpense[]; settlements: LocalSettlement[]; summary: TripSummary;
+  wallets?: LocalWallet[]; topups?: LocalTopup[];
   categoryLabel: (id: string) => string;
 }): string {
+  const wallets = input.wallets ?? [];
+  const cardName = (id: string | null | undefined) => (id ? wallets.find((w) => w.id === id)?.name ?? "Card" : null);
   const { trip, expenses, settlements, summary } = input;
   const base = trip.baseCurrency;
   const people = input.members.filter((m) => !m.deleted);
@@ -31,7 +34,7 @@ export function tripCsv(input: {
   const live = expenses.filter((e) => !e.deleted).sort((a, b) => (a.localDate === b.localDate ? a.createdAt.localeCompare(b.createdAt) : a.localDate.localeCompare(b.localDate)));
   for (const e of live) {
     lines.push(row([
-      e.localDate, e.title, input.categoryLabel(e.category), nameOf(e.payerMemberId),
+      e.localDate, e.title, input.categoryLabel(e.category), cardName(e.walletId) ?? nameOf(e.payerMemberId),
       toDecimalString(BigInt(e.originalAmount), e.originalCurrency), e.originalCurrency,
       e.originalCurrency === base ? "" : e.fxRate, money(e.baseAmount),
       ...people.map((p) => (e.shares[p.id] ? money(e.shares[p.id]) : "")), e.notes ?? "",
@@ -46,6 +49,18 @@ export function tripCsv(input: {
     lines.push(row(["Payments"]));
     lines.push(row(["Date", "From", "To", `Amount in ${base}`, "Method"]));
     for (const s of paid) lines.push(row([s.localDate, nameOf(s.fromMemberId), nameOf(s.toMemberId), money(s.amount), s.method.toUpperCase()]));
+  }
+
+  const tops = (input.topups ?? []).filter((t) => !t.deleted).sort((a, b) => a.localDate.localeCompare(b.localDate));
+  if (tops.length > 0) {
+    lines.push("");
+    lines.push(row(["Card top-ups"]));
+    lines.push(row(["Date", "Card", "Who", `Amount in ${base}`, "Arrived on card", "Note"]));
+    for (const t of tops) {
+      const w = wallets.find((x) => x.id === t.walletId);
+      lines.push(row([t.localDate, w?.name ?? "Card", nameOf(t.memberId), money(t.amount),
+        t.loadedAmount && w ? `${toDecimalString(BigInt(t.loadedAmount), w.currency)} ${w.currency}` : "", t.note ?? ""]));
+    }
   }
 
   lines.push("");

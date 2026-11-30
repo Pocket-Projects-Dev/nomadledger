@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types.ts";
+import type { LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types.ts";
 
 /** A whole-account backup you keep yourself. Plain JSON, readable in any text editor. */
 export type Backup = {
@@ -12,6 +12,9 @@ export type Backup = {
   members: LocalMember[];
   expenses: LocalExpense[];
   settlements: LocalSettlement[];
+  /** Shared cards; missing in backups made before cards existed. */
+  wallets?: LocalWallet[];
+  topups?: LocalTopup[];
 };
 
 export function buildBackup(input: Omit<Backup, "app" | "format">): Backup {
@@ -29,6 +32,8 @@ const Expense = z.object({
   split: z.object({ type: z.enum(["equal", "exact", "percent", "shares"]) }).passthrough(), shares: z.record(z.string(), minor),
 }).passthrough();
 const Settlement = z.object({ ...row, tripId: id, fromMemberId: id, toMemberId: id, amount: minor }).passthrough();
+const Wallet = z.object({ ...row, tripId: id, name: z.string().min(1).max(60), holderMemberId: id, currency: z.string().regex(/^[A-Z]{3}$/) }).passthrough();
+const Topup = z.object({ ...row, tripId: id, walletId: id, memberId: id, amount: minor, loadedAmount: minor.nullable(), localDate: z.string() }).passthrough();
 const BackupSchema = z.object({
   app: z.literal("nomadledger"),
   format: z.literal(1),
@@ -39,6 +44,8 @@ const BackupSchema = z.object({
   members: z.array(Member),
   expenses: z.array(Expense),
   settlements: z.array(Settlement),
+  wallets: z.array(Wallet).optional(),
+  topups: z.array(Topup).optional(),
 });
 
 /** Reads a backup file. Anything that isn't a NomadLedger backup, or is damaged, is refused whole. */
@@ -59,7 +66,7 @@ export function parseBackup(text: string): { ok: true; backup: Backup } | { ok: 
   const b = parsed.data as unknown as Backup;
   // Every person, expense and payment must belong to a trip in the same file.
   const tripIds = new Set(b.trips.map((t) => t.id));
-  const orphan = [...b.members, ...b.expenses, ...b.settlements].find((r) => !tripIds.has(r.tripId));
+  const orphan = [...b.members, ...b.expenses, ...b.settlements, ...(b.wallets ?? []), ...(b.topups ?? [])].find((r) => !tripIds.has(r.tripId));
   if (orphan) return { ok: false, error: "The backup is incomplete (something belongs to a trip that isn't in it). Nothing was changed." };
   return { ok: true, backup: b };
 }

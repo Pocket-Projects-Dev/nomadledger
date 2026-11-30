@@ -44,6 +44,7 @@ export const ExpenseDataSchema = z.object({
   fxRateDate: isoDate.nullable(),
   fxMethod: z.enum(["same", "daily", "manual", "provisional"]),
   fxRefRate: rateString.nullable().optional(),
+  walletId: uuid.nullable().optional(),
   payerMemberId: uuid,
   split: SplitSpecSchema,
   notes: z.string().max(500).nullable(),
@@ -62,6 +63,23 @@ export const SettlementDataSchema = z.object({
   localDate: isoDate,
 });
 
+export const WalletDataSchema = z.object({
+  tripId: uuid,
+  name: z.string().trim().min(1).max(60),
+  holderMemberId: uuid,
+  currency: z.string().regex(/^[A-Z]{3}$/),
+});
+
+export const TopupDataSchema = z.object({
+  tripId: uuid,
+  walletId: uuid,
+  memberId: uuid,
+  amount: intString,
+  loadedAmount: intString.nullable(),
+  localDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  note: z.string().max(200).nullable(),
+});
+
 export const ClaimDataSchema = z.object({
   tripId: uuid,
   status: z.enum(["pending", "accepted", "declined"]),
@@ -76,6 +94,8 @@ export const OpSchema = z.discriminatedUnion("entity", [
   z.object({ ...base, entity: z.literal("expense"), data: ExpenseDataSchema }),
   z.object({ ...base, entity: z.literal("settlement"), data: SettlementDataSchema }),
   z.object({ ...base, entity: z.literal("claim"), data: ClaimDataSchema }),
+  z.object({ ...base, entity: z.literal("wallet"), data: WalletDataSchema }),
+  z.object({ ...base, entity: z.literal("topup"), data: TopupDataSchema }),
 ]);
 
 /** The body is checked loosely; each op is then validated on its own so one bad op can't sink the batch. */
@@ -115,6 +135,9 @@ export type PullResponse = {
   settlements: Record<string, unknown>[];
   /** Friends' "I've paid" claims; absent from servers before migration 005. */
   claims?: Record<string, unknown>[];
+  /** Shared cards and top-ups; absent from servers before migration 006. */
+  wallets?: Record<string, unknown>[];
+  topups?: Record<string, unknown>[];
   history: Record<string, unknown>[];
   cursor: number;
   more: boolean;

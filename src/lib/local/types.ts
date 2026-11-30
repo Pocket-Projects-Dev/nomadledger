@@ -42,6 +42,8 @@ export type LocalExpense = {
   fxMethod: FxMethod;
   /** Official daily rate on the day, kept when the rate came from what a card actually charged. */
   fxRefRate?: string | null;
+  /** Set when the expense was paid with a shared card (the card's holder is then the payer). */
+  walletId?: string | null;
   baseAmount: string;
   payerMemberId: string;
   split: SplitSpec;
@@ -62,6 +64,37 @@ export type LocalSettlement = {
   method: "upi" | "cash" | "bank" | "other";
   note: string | null;
   localDate: string;
+  version: number;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A card everyone tops up (usually yours). Spends paid with it count as paid by its holder. */
+export type LocalWallet = {
+  id: string;
+  tripId: string;
+  name: string;
+  holderMemberId: string;
+  currency: string;
+  version: number;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Money someone put on a shared card. From anyone but the holder, it counts as paid to the holder. */
+export type LocalTopup = {
+  id: string;
+  tripId: string;
+  walletId: string;
+  memberId: string;
+  /** What they paid, in the trip's currency (minor units). */
+  amount: string;
+  /** What reached the card, in the card's currency (minor units), when it differs. */
+  loadedAmount: string | null;
+  localDate: string;
+  note: string | null;
   version: number;
   deleted: boolean;
   createdAt: string;
@@ -97,7 +130,7 @@ export type LocalHistory = {
 
 export type LocalConflict = {
   entityKey: string;
-  entity: "trip" | "member" | "expense" | "settlement" | "claim";
+  entity: "trip" | "member" | "expense" | "settlement" | "claim" | "wallet" | "topup";
   entityId: string;
   tripId: string;
   serverVersion: number;

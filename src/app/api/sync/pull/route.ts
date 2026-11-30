@@ -6,8 +6,9 @@ import type { PullResponse } from "@/lib/sync/schema";
 export const dynamic = "force-dynamic";
 
 const LIMIT = 500;
-const TABLES = ["trips", "members", "expenses", "settlements", "entity_history", "payment_claims"] as const;
-const OPTIONAL = new Set(["payment_claims"]); // added by migration 005: an older database simply has none
+const TABLES = ["trips", "members", "expenses", "settlements", "entity_history", "payment_claims", "wallets", "topups"] as const;
+// Added by later migrations (005, 006): an older database simply has none.
+const OPTIONAL = new Set(["payment_claims", "wallets", "topups"]);
 
 export async function GET(req: NextRequest) {
   const supabase = await getServerSupabase();
@@ -50,6 +51,8 @@ export async function GET(req: NextRequest) {
     settlements: rows[3],
     history: rows[4],
     claims: rows[5],
+    wallets: rows[6],
+    topups: rows[7],
     cursor,
     more: limited.length > 0,
   };

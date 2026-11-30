@@ -124,7 +124,7 @@ function MemberSheet({ open, onClose, trip, member, balance, existingNames }: {
         <button
           className="btn btn-danger mt-6 w-full"
           disabled={balance !== 0n}
-          onClick={() => { void removeMember(member.id); toast(`Removed ${member.displayName}`); onClose(); }}
+          onClick={() => { void removeMember(member.id).then(() => { toast(`Removed ${member.displayName}`); onClose(); }).catch((err: unknown) => toast(err instanceof Error ? err.message : "Couldn't remove them")); }}
         >
           Remove from trip
         </button>

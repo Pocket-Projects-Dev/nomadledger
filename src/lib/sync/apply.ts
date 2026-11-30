@@ -3,7 +3,12 @@ import { computeExpense, computeSettlement } from "./compute.ts";
 import { classifyDbError, type DbErrorLike } from "./classify.ts";
 import type { SplitSpec } from "../ledger/split.ts";
 
-export type TripInfo = { baseCurrency: string; memberIds: Set<string> };
+export type TripInfo = {
+  baseCurrency: string;
+  memberIds: Set<string>;
+  /** Shared cards on the server: id → holder. Empty before migration 006. */
+  wallets?: Map<string, { holder: string }>;
+};
 
 /** What the server needs from the database. The route wires these to Supabase; tests use fakes. */
 export type ApplyDeps = {
@@ -67,6 +72,17 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
           e.split.type === "exact" ? e.split.amounts :
           e.split.type === "percent" ? e.split.bps : e.split.shares,
         );
+        if (e.walletId) {
+          const w = trip.wallets?.get(e.walletId);
+          if (!w) {
+            results.push({ opId: op.opId, status: "retry", error: "Waiting for its card to sync first" });
+            continue;
+          }
+          if (w.holder !== e.payerMemberId) {
+            results.push({ opId: op.opId, status: "rejected", error: "A card spend must be paid by the card's holder. Edit and save it again." });
+            continue;
+          }
+        }
         if (!known(e.payerMemberId) || !participantIds.every(known)) {
           results.push({ opId: op.opId, status: "retry", error: "Waiting for someone in this expense to sync first. If you removed them, edit the expense." });
           continue;
@@ -88,6 +104,23 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
           results.push({ opId: op.opId, status: "rejected", error: `The split doesn't work: ${err instanceof Error ? err.message : "invalid"}` });
           continue;
         }
+      } else if (op.entity === "wallet") {
+        if (!known(op.data.holderMemberId)) {
+          results.push({ opId: op.opId, status: "retry", error: "Waiting for the card's holder to sync first" });
+          continue;
+        }
+      } else if (op.entity === "topup") {
+        const t = op.data;
+        const w = trip.wallets?.get(t.walletId);
+        if (!w || !known(t.memberId)) {
+          results.push({ opId: op.opId, status: "retry", error: "Waiting for its card or person to sync first" });
+          continue;
+        }
+        // Money from anyone but the holder is money given to the holder. The holder's own top-up moves nothing.
+        entries = t.memberId === w.holder ? [] : [
+          { memberId: t.memberId, amount: t.amount },
+          { memberId: w.holder, amount: (-BigInt(t.amount)).toString() },
+        ];
       } else if (op.entity === "claim") {
         // Deciding a friend's claim moves no money by itself; the payment it creates is its own op.
         entries = [];
@@ -118,7 +151,7 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
 
     const r = (res ?? {}) as { status?: OpResult["status"]; version?: number; row?: Record<string, unknown>; error?: string };
     const status = r.status ?? "rejected";
-    if ((op.entity === "member" || op.entity === "trip") && (status === "applied" || status === "duplicate")) {
+    if ((op.entity === "member" || op.entity === "trip" || op.entity === "wallet") && (status === "applied" || status === "duplicate")) {
       tripCache.delete(tripIdOf(op)!); // later ops in this batch may refer to it
     }
     results.push({ opId: op.opId, status, version: r.version, row: r.row, error: r.error });

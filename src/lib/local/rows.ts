@@ -1,4 +1,4 @@
-import type { LocalClaim, LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTrip } from "./types.ts";
+import type { LocalClaim, LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types.ts";
 import type { SplitSpec } from "../ledger/split.ts";
 
 /** Server rows arrive in snake_case with bigint columns as JSON numbers. Convert to device records. */
@@ -58,6 +58,7 @@ export function expenseFromRow(r: Record<string, unknown>): LocalExpense {
     fxRateDate: s(r.fx_rate_date),
     fxMethod: str(r.fx_method) as LocalExpense["fxMethod"],
     fxRefRate: s(r.fx_ref_rate),
+    walletId: s(r.wallet_id),
     baseAmount: amt(r.base_amount),
     payerMemberId: str(r.payer_member_id),
     split: r.split as SplitSpec,
@@ -84,6 +85,22 @@ export function settlementFromRow(r: Record<string, unknown>): LocalSettlement {
     deleted: Boolean(r.deleted),
     createdAt: str(r.created_at),
     updatedAt: str(r.updated_at),
+  };
+}
+
+export function walletFromRow(r: Record<string, unknown>): LocalWallet {
+  return {
+    id: str(r.id), tripId: str(r.trip_id), name: str(r.name), holderMemberId: str(r.holder_member_id),
+    currency: str(r.currency), version: num(r.version), deleted: !!r.deleted, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
+  };
+}
+
+export function topupFromRow(r: Record<string, unknown>): LocalTopup {
+  return {
+    id: str(r.id), tripId: str(r.trip_id), walletId: str(r.wallet_id), memberId: str(r.member_id), amount: amt(r.amount),
+    loadedAmount: r.loaded_amount === null || r.loaded_amount === undefined ? null : amt(r.loaded_amount),
+    localDate: str(r.local_date), note: s(r.note), version: num(r.version), deleted: !!r.deleted,
+    createdAt: str(r.created_at), updatedAt: str(r.updated_at),
   };
 }
 
@@ -127,6 +144,10 @@ export function localFromRow(entity: string, r: Record<string, unknown>) {
       return expenseFromRow(r);
     case "claim":
       return claimFromRow(r);
+    case "wallet":
+      return walletFromRow(r);
+    case "topup":
+      return topupFromRow(r);
     default:
       return settlementFromRow(r);
   }

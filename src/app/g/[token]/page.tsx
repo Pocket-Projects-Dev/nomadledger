@@ -3,6 +3,8 @@ import QRCode from "qrcode";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
 import { summarise } from "@/lib/ledger/summary";
+import { topupTransfers } from "@/lib/ledger/wallets";
+import { topupFromRow, walletFromRow } from "@/lib/local/rows";
 import { formatMoney, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
 import { upiNote } from "@/lib/share/messages";
@@ -25,20 +27,25 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   if (tripErr) return <Message title="Can't load this trip right now" body="The server is having a moment. Try again in a minute." />;
   if (!tripRow) return <Message title="This link isn't active" body="It may have been turned off, or the trip hasn't synced yet. Ask the owner for a new link." />;
 
-  const [{ data: m }, { data: e }, { data: s }, { data: c }] = await Promise.all([
+  const [{ data: m }, { data: e }, { data: s }, { data: c }, { data: w }, { data: tu }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
     admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
     // Pending "I've paid" claims (none before migration 005: an error here just means no claims).
     admin.from("payment_claims").select("from_member_id, to_member_id, amount").eq("trip_id", tripRow.id).eq("status", "pending"),
+    admin.from("wallets").select("*").eq("trip_id", tripRow.id).eq("deleted", false), // none before migration 006
+    admin.from("topups").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
   ]);
+  const wallets = (w ?? []).map(walletFromRow);
+  const topups = (tu ?? []).map(topupFromRow);
   const pendingClaims = (c ?? []) as Array<{ from_member_id: string; to_member_id: string; amount: number | string }>;
   const trip = tripFromRow(tripRow);
   const allMembers = (m ?? []).map(memberFromRow);
   const members = allMembers.filter((x) => !x.deleted);
   const expenses = (e ?? []).map(expenseFromRow);
   const settlements = (s ?? []).map(settlementFromRow);
-  const sum = summarise(trip, allMembers, expenses, settlements);
+  const sum = summarise(trip, allMembers, expenses, settlements, topupTransfers(topups, wallets));
+  const cardSpent = (id: string) => expenses.filter((x) => x.walletId === id).reduce((a, x) => a + BigInt(x.baseAmount), 0n);
   const name = (id: string) => allMembers.find((x) => x.id === id)?.displayName ?? "Someone";
   const money = (v: bigint) => formatMoney(v, trip.baseCurrency);
   const me: LocalMember | undefined = p && UUID.test(p) ? allMembers.find((x) => x.id === p) : undefined;
@@ -136,8 +143,8 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
                     <input type="hidden" name="to" value={t.to} />
                     <label className="label" htmlFor={`paid-${t.to}`}>Already paid? Tell {name(t.to)}</label>
                     <div className="flex gap-2">
-                      <input id={`paid-${t.to}`} name="amount" className="field num" inputMode="decimal" defaultValue={toDecimalString(t.amount, trip.baseCurrency)} aria-label="Amount you paid" />
-                      <select name="method" className="field w-28 shrink-0" defaultValue={t.link ? "upi" : "cash"} aria-label="How you paid">
+                      <input id={`paid-${t.to}`} name="amount" className="field num min-w-0 flex-1" inputMode="decimal" defaultValue={toDecimalString(t.amount, trip.baseCurrency)} aria-label="Amount you paid" />
+                      <select name="method" className="field shrink-0" style={{ width: 112 }} defaultValue={t.link ? "upi" : "cash"} aria-label="How you paid">
                         <option value="upi">UPI</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option>
                       </select>
                     </div>
@@ -150,6 +157,23 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
           })}
         </ul>
       )}
+
+      {wallets.map((card) => {
+        const put = topups.filter((t) => t.walletId === card.id);
+        const total = put.reduce((a, t) => a + BigInt(t.amount), 0n);
+        const mine = me ? put.filter((t) => t.memberId === me.id).reduce((a, t) => a + BigInt(t.amount), 0n) : 0n;
+        const left = total - cardSpent(card.id);
+        return (
+          <section key={card.id} className="card mt-8 p-4">
+            <h2 className="display text-[18px] font-bold">{card.name}</h2>
+            <p className="text-[14px] text-muted">Shared card held by {name(card.holderMemberId)}. Top-ups count as money given to them; card spends count as paid by them.</p>
+            <p className="mt-2 text-[15px]">
+              {money(total)} put in · {money(cardSpent(card.id))} spent · <strong>{money(left < 0n ? -left : left)} {left < 0n ? "over" : "left"}</strong>
+            </p>
+            {me ? <p className="mt-1 text-[14px]">You put in <strong>{money(mine)}</strong>{mine > 0n ? ", already counted in what you owe above." : "."}</p> : null}
+          </section>
+        );
+      })}
 
       {myPayments.length > 0 ? (
         <>
@@ -191,7 +215,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
             <li key={x.id} className="card flex justify-between gap-3 p-3 text-[14px]">
               <span className="min-w-0">
                 <span className="block truncate font-semibold">{x.title}</span>
-                <span className="text-muted">{x.payerMemberId === me?.id ? "You" : name(x.payerMemberId)} paid {formatMoney(BigInt(x.originalAmount), x.originalCurrency)} · {day(x.localDate)}</span>
+                <span className="text-muted">{x.walletId ? wallets.find((cw) => cw.id === x.walletId)?.name ?? "Card" : x.payerMemberId === me?.id ? "You" : name(x.payerMemberId)} paid {formatMoney(BigInt(x.originalAmount), x.originalCurrency)} · {day(x.localDate)}</span>
               </span>
               <span className="num shrink-0 text-right font-semibold">
                 {me ? (x.shares[me.id] ? money(BigInt(x.shares[me.id])) : "not in it") : formatMoney(BigInt(x.originalAmount), x.originalCurrency)}

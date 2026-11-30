@@ -7,7 +7,7 @@ import { localFromRow } from "./rows";
 import { ensureRate } from "../fx/client";
 import { buildBackup, type Backup } from "./backup";
 import type { SplitSpec } from "../ledger/split";
-import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types";
+import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types";
 
 /* ---------- clocks ---------- */
 
@@ -40,8 +40,13 @@ const memberData = (m: LocalMember) => ({ tripId: m.tripId, displayName: m.displ
 const expenseData = (e: LocalExpense) => ({
   tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
   originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
-  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, payerMemberId: e.payerMemberId,
+  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, walletId: e.walletId ?? null, payerMemberId: e.payerMemberId,
   split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
+});
+const walletData = (w: LocalWallet) => ({ tripId: w.tripId, name: w.name, holderMemberId: w.holderMemberId, currency: w.currency });
+const topupData = (t: LocalTopup) => ({
+  tripId: t.tripId, walletId: t.walletId, memberId: t.memberId, amount: t.amount, loadedAmount: t.loadedAmount,
+  localDate: t.localDate, note: t.note,
 });
 const claimData = (c: LocalClaim) => ({ tripId: c.tripId, status: c.status, settlementId: c.settlementId });
 const settlementData = (s: LocalSettlement) => ({
@@ -54,12 +59,14 @@ type Change =
   | { entity: "member"; row: LocalMember }
   | { entity: "expense"; row: LocalExpense }
   | { entity: "settlement"; row: LocalSettlement }
-  | { entity: "claim"; row: LocalClaim };
+  | { entity: "claim"; row: LocalClaim }
+  | { entity: "wallet"; row: LocalWallet }
+  | { entity: "topup"; row: LocalTopup };
 
 /** Apply changes locally and queue them, all in one IndexedDB transaction. Never touches the network. */
 async function commit(changes: Change[]): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.outbox], async () => {
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.outbox], async () => {
     for (const c of changes) {
       let tripId: string;
       let data: unknown;
@@ -68,6 +75,8 @@ async function commit(changes: Change[]): Promise<void> {
       else if (c.entity === "member") { await db.members.put(c.row); tripId = c.row.tripId; data = memberData(c.row); }
       else if (c.entity === "expense") { await db.expenses.put(c.row); tripId = c.row.tripId; data = expenseData(c.row); }
       else if (c.entity === "claim") { await db.claims.put(c.row); tripId = c.row.tripId; data = claimData(c.row); }
+      else if (c.entity === "wallet") { await db.wallets.put(c.row); tripId = c.row.tripId; data = walletData(c.row); }
+      else if (c.entity === "topup") { await db.topups.put(c.row); tripId = c.row.tripId; data = topupData(c.row); }
       else { await db.settlements.put(c.row); tripId = c.row.tripId; data = settlementData(c.row); }
       if (c.entity !== "claim") deleted = c.row.deleted;
 
@@ -164,6 +173,8 @@ export async function addMembers(tripId: string, names: string[]): Promise<numbe
 }
 
 export async function removeMember(id: string): Promise<void> {
+  const holds = await getDb().wallets.filter((w) => !w.deleted && w.holderMemberId === id).count();
+  if (holds > 0) throw new Error("They hold a shared card. Remove the card first.");
   const m = await getDb().members.get(id);
   if (!m || m.isOwner) return;
   await commit([{ entity: "member", row: { ...m, deleted: true, updatedAt: stamp() } }]);
@@ -183,6 +194,7 @@ export type ExpenseInput = {
   fxRateDate: string | null;
   fxMethod: FxMethod;
   fxRefRate?: string | null;
+  walletId?: string | null;
   payerMemberId: string;
   split: SplitSpec;
   notes: string | null;
@@ -212,6 +224,7 @@ export async function saveExpense(input: ExpenseInput): Promise<string> {
     fxRateDate: input.originalCurrency === trip.baseCurrency ? null : input.fxRateDate,
     fxMethod,
     fxRefRate: input.originalCurrency === trip.baseCurrency ? null : input.fxRefRate ?? null,
+    walletId: input.walletId ?? null,
     baseAmount: computed.baseAmount,
     payerMemberId: input.payerMemberId,
     split: input.split,
@@ -238,8 +251,8 @@ export async function duplicateExpense(id: string): Promise<string | null> {
   return saveExpense({
     tripId: e.tripId, title: e.title, category: e.category, localDate: todayLocal(),
     originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
-    fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, payerMemberId: e.payerMemberId,
-    split: e.split, notes: e.notes,
+    fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, walletId: e.walletId ?? null,
+    payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
   });
 }
 
@@ -266,7 +279,7 @@ export async function refreshRates(tripId: string): Promise<{ updated: number; f
       originalAmount: e.originalAmount, originalCurrency: e.originalCurrency,
       fxRate: official ? r.rate : e.fxRate, fxRateDate: official ? r.rateDate : e.fxRateDate,
       fxMethod: official ? "daily" : "manual", fxRefRate: official ? null : r.rate,
-      payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+      walletId: e.walletId ?? null, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
     });
     updated++;
   }
@@ -295,6 +308,55 @@ export async function setSettlementDeleted(id: string, deleted: boolean): Promis
   const s = await getDb().settlements.get(id);
   if (!s) return;
   await commit([{ entity: "settlement", row: { ...s, deleted, updatedAt: stamp() } }]);
+}
+
+/* ---------- shared cards ---------- */
+
+export async function saveWallet(input: { id?: string; tripId: string; name: string; holderMemberId: string; currency: string }): Promise<string> {
+  const db = getDb();
+  const existing = input.id ? await db.wallets.get(input.id) : undefined;
+  const now = stamp();
+  const row: LocalWallet = {
+    id: existing?.id ?? uuidv7(), tripId: input.tripId, name: input.name.trim().slice(0, 60), holderMemberId: input.holderMemberId,
+    currency: input.currency, version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
+  };
+  await commit([{ entity: "wallet", row }]);
+  return row.id;
+}
+
+/** A card can be removed only once nothing refers to it any more. */
+export async function deleteWallet(id: string): Promise<boolean> {
+  const db = getDb();
+  const w = await db.wallets.get(id);
+  if (!w) return false;
+  const [tops, spends] = await Promise.all([
+    db.topups.where("walletId").equals(id).filter((t) => !t.deleted).count(),
+    db.expenses.where("tripId").equals(w.tripId).filter((e) => !e.deleted && e.walletId === id).count(),
+  ]);
+  if (tops > 0 || spends > 0) return false;
+  await commit([{ entity: "wallet", row: { ...w, deleted: true, updatedAt: stamp() } }]);
+  return true;
+}
+
+export async function saveTopup(input: {
+  id?: string; tripId: string; walletId: string; memberId: string; amount: string; loadedAmount: string | null; localDate: string; note: string | null;
+}): Promise<string> {
+  const db = getDb();
+  const existing = input.id ? await db.topups.get(input.id) : undefined;
+  const now = stamp();
+  const row: LocalTopup = {
+    id: existing?.id ?? uuidv7(), tripId: input.tripId, walletId: input.walletId, memberId: input.memberId, amount: input.amount,
+    loadedAmount: input.loadedAmount, localDate: input.localDate, note: input.note?.trim() ? input.note.trim().slice(0, 200) : null,
+    version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
+  };
+  await commit([{ entity: "topup", row }]);
+  return row.id;
+}
+
+export async function setTopupDeleted(id: string, deleted: boolean): Promise<void> {
+  const t = await getDb().topups.get(id);
+  if (!t) return;
+  await commit([{ entity: "topup", row: { ...t, deleted, updatedAt: stamp() } }]);
 }
 
 /* ---------- friends' "I've paid" claims ---------- */
@@ -339,11 +401,11 @@ export async function reopenClaim(claimId: string): Promise<void> {
 
 export async function exportBackup(): Promise<Backup> {
   const db = getDb();
-  const [trips, members, expenses, settlements, profile, session] = await Promise.all([
-    db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(),
+  const [trips, members, expenses, settlements, wallets, topups, profile, session] = await Promise.all([
+    db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(), db.wallets.toArray(), db.topups.toArray(),
     getMeta<Profile>("profile"), getMeta<{ email: string }>("session"),
   ]);
-  const backup = buildBackup({ exportedAt: new Date().toISOString(), account: session?.email ?? null, profile: profile ?? null, trips, members, expenses, settlements });
+  const backup = buildBackup({ exportedAt: new Date().toISOString(), account: session?.email ?? null, profile: profile ?? null, trips, members, expenses, settlements, wallets, topups });
   await setMeta("lastBackupAt", backup.exportedAt);
   return backup;
 }
@@ -357,6 +419,9 @@ export async function restoreBackup(b: Backup): Promise<number> {
   const changes: Change[] = [
     ...b.trips.map((row) => ({ entity: "trip" as const, row: { ...row, updatedAt: stamp() } })),
     ...b.members.map((row) => ({ entity: "member" as const, row: { ...row, updatedAt: stamp() } })),
+    // Cards before the expenses that were paid with them.
+    ...(b.wallets ?? []).map((row) => ({ entity: "wallet" as const, row: { ...row, updatedAt: stamp() } })),
+    ...(b.topups ?? []).map((row) => ({ entity: "topup" as const, row: { ...row, updatedAt: stamp() } })),
     ...b.expenses.map((row) => ({ entity: "expense" as const, row: { ...row, updatedAt: stamp() } })),
     ...b.settlements.map((row) => ({ entity: "settlement" as const, row: { ...row, updatedAt: stamp() } })),
   ];
@@ -382,7 +447,7 @@ export async function resolveKeepMine(entityKey: string): Promise<void> {
 /** Throw away this device's change and take the server's version. */
 export async function resolveUseServer(entityKey: string): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements, db.claims], async () => {
+  await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups], async () => {
     const c = await db.conflicts.get(entityKey);
     if (c) await putServerRow(c.entity, c.serverRow);
     await db.outbox.delete(entityKey);
@@ -416,6 +481,8 @@ export async function discardRejected(entityKey: string): Promise<void> {
     else if (rec.entity === "member") await db.members.delete(rec.entityId);
     else if (rec.entity === "expense") await db.expenses.delete(rec.entityId);
     else if (rec.entity === "claim") await setMeta("cursor", 0);
+    else if (rec.entity === "wallet") await db.wallets.delete(rec.entityId);
+    else if (rec.entity === "topup") await db.topups.delete(rec.entityId);
     else await db.settlements.delete(rec.entityId);
   } else {
     await setMeta("cursor", 0); // full re-download restores the server copy
@@ -430,5 +497,7 @@ export async function putServerRow(entity: string, row: Record<string, unknown>)
   else if (entity === "member") await db.members.put(local as LocalMember);
   else if (entity === "expense") await db.expenses.put(local as LocalExpense);
   else if (entity === "claim") await db.claims.put(local as LocalClaim);
+  else if (entity === "wallet") await db.wallets.put(local as LocalWallet);
+  else if (entity === "topup") await db.topups.put(local as LocalTopup);
   else await db.settlements.put(local as LocalSettlement);
 }

@@ -5,6 +5,7 @@ import { Plus } from "lucide-react";
 import { getDb } from "@/lib/local/db";
 import { createTrip, getProfile } from "@/lib/local/repo";
 import { summarise } from "@/lib/ledger/summary";
+import { topupTransfers } from "@/lib/ledger/wallets";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { parseAmount } from "@/lib/money/money";
 import { Empty, Money, Sheet, haptic, useSubmit } from "./ui";
@@ -15,10 +16,11 @@ const EMOJIS = ["🧳", "🏖️", "🏔️", "🏙️", "🚆", "✈️", "🏕
 export function TripsList() {
   const data = useLiveQuery(async () => {
     const db = getDb();
-    const [trips, members, expenses, settlements, claims] = await Promise.all([
+    const [trips, members, expenses, settlements, claims, wallets, topups] = await Promise.all([
       db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(), db.claims.where("status").equals("pending").toArray(),
+      db.wallets.toArray(), db.topups.toArray(),
     ]);
-    return { trips: trips.filter((t) => !t.deleted), members, expenses, settlements, claims };
+    return { trips: trips.filter((t) => !t.deleted), members, expenses, settlements, claims, wallets, topups };
   }, []);
   const [creating, setCreating] = useState(false);
 
@@ -31,6 +33,7 @@ export function TripsList() {
           data.members.filter((m) => m.tripId === t.id && !m.deleted),
           data.expenses.filter((e) => e.tripId === t.id),
           data.settlements.filter((x) => x.tripId === t.id),
+          topupTransfers(data.topups.filter((x) => x.tripId === t.id), data.wallets.filter((x) => x.tripId === t.id)),
         );
         // Most recent activity first: the trip you're on stays at the top.
         const activity = [t.updatedAt, ...data.expenses.filter((e) => e.tripId === t.id).map((e) => e.updatedAt), ...data.settlements.filter((x) => x.tripId === t.id).map((x) => x.updatedAt)]

@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
 import { summarise } from "@/lib/ledger/summary";
+import { topupTransfers } from "@/lib/ledger/wallets";
+import { topupFromRow, walletFromRow } from "@/lib/local/rows";
 import { CLAIM_LIMITS, validateClaim } from "@/lib/share/claims";
 
 export const dynamic = "force-dynamic";
@@ -34,14 +36,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   if (error) return back({ claim_error: "Couldn't reach the server. Try again in a minute." });
   if (!tripRow) return back({ claim_error: "This link isn't active any more." });
 
-  const [{ data: m }, { data: e }, { data: s }] = await Promise.all([
+  const [{ data: m }, { data: e }, { data: s }, { data: w }, { data: tu }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
     admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
+    admin.from("wallets").select("*").eq("trip_id", tripRow.id), // none before migration 006
+    admin.from("topups").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
   ]);
   const trip = tripFromRow(tripRow);
   const members = (m ?? []).map(memberFromRow);
-  const summary = summarise(trip, members, (e ?? []).map(expenseFromRow), (s ?? []).map(settlementFromRow));
+  const summary = summarise(trip, members, (e ?? []).map(expenseFromRow), (s ?? []).map(settlementFromRow),
+    topupTransfers((tu ?? []).map(topupFromRow), (w ?? []).map(walletFromRow)));
   const check = validateClaim({
     fromId: from, toId: to, amount, currency: trip.baseCurrency,
     memberIds: new Set(members.filter((x) => !x.deleted).map((x) => x.id)), transfers: summary.transfers,

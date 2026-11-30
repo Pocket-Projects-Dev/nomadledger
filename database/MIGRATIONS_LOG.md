@@ -11,6 +11,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 003_sync_function.sql | The atomic sync function devices call | [ ] |
 | 004_budgets_fx_cost_sync_order.sql | Trip budgets, card-markup rate, gap-free sync, schema version | [ ] |
 | 005_payment_claims.sql | Friends' "I've paid" claims that you confirm | [ ] |
+| 006_shared_cards.sql | Shared cards (pooled money) and their top-ups | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 

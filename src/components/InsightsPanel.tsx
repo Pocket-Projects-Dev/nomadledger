@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { Download, Share2 } from "lucide-react";
 import { biggest, budgetState, byCategory, byDay, daysBetween, fxCost, perPerson } from "@/lib/ledger/insights";
 import type { TripSummary } from "@/lib/ledger/summary";
-import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
+import type { LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "@/lib/local/types";
 import { todayLocal } from "@/lib/local/repo";
 import { formatMoney } from "@/lib/money/money";
 import { csvFileName, tripCsv } from "@/lib/export/csv";
@@ -14,8 +14,9 @@ import { categoryOf } from "./categories";
 
 const BAR_PX = 90; // tallest bar; the day label below takes 14px
 
-export function InsightsPanel({ trip, members, expenses, settlements, summary, onEditTrip }: {
-  trip: LocalTrip; members: LocalMember[]; expenses: LocalExpense[]; settlements: LocalSettlement[]; summary: TripSummary; onEditTrip: () => void;
+export function InsightsPanel({ trip, members, expenses, settlements, wallets = [], topups = [], summary, onEditTrip }: {
+  trip: LocalTrip; members: LocalMember[]; expenses: LocalExpense[]; settlements: LocalSettlement[]; wallets?: LocalWallet[]; topups?: LocalTopup[];
+  summary: TripSummary; onEditTrip: () => void;
 }) {
   const base = trip.baseCurrency;
   const today = todayLocal();
@@ -33,7 +34,7 @@ export function InsightsPanel({ trip, members, expenses, settlements, summary, o
   const money = (v: bigint) => formatMoney(v, base);
 
   async function exportCsv() {
-    const csv = tripCsv({ trip, members, expenses, settlements, summary, categoryLabel: (c) => categoryOf(c).label });
+    const csv = tripCsv({ trip, members, expenses, settlements, wallets, topups, summary, categoryLabel: (c) => categoryOf(c).label });
     await saveTextFile(csvFileName(trip), csv, "text/csv");
   }
   async function shareSummary() {

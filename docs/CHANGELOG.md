@@ -1,5 +1,23 @@
 # Changelog
 
+## v4 · 30 Nov 2026
+
+**Run first:** `database/migrations/006_shared_cards.sql` in Supabase, then `database/health/health_check.sql` (expect "version 6" and no FAIL).
+**Files to delete by hand:** none.
+
+### New: shared cards (pooled money)
+- **Set up a card** under Balances: name, who holds it, and its currency (for example your international debit card in USD).
+- **Top-ups:** record who put money on it, what they paid in rupees and, optionally, what arrived on the card in its currency. A friend's top-up counts as money given to the card's holder; the holder's own top-up moves nothing between people.
+- **Pay with the card:** the card appears first under "Paid by" when adding an expense, and the next expense remembers it. A card spend counts as paid by the holder. Spends in the card's currency use your real load rate (worked out from top-ups) instead of the market rate, and the markup against the official rate still shows.
+- **What's left:** the card shows what's left in rupees and roughly in its own currency, who put in what, and warns when it's running low. The Expenses tab shows a one-line card balance.
+- **Settling up** needs nothing new: leftover card money is with the holder, so balances already say who owes whom. Friends pay through their personal page (UPI button, QR code, "I've paid").
+- Friends' pages show the card: total put in, spent, left, and what they put in.
+- Spreadsheet export lists top-ups and names the card as payer; backups include cards and top-ups.
+- Health check: checks top-ups against the ledger and that every card spend is paid by the card's holder.
+
+### Fixes
+- The "Already paid?" amount box on friends' pages no longer collapses.
+
 ## v3 · 30 Nov 2026
 
 **Run first:** `database/migrations/005_payment_claims.sql` in Supabase, then `database/health/health_check.sql` (expect no FAIL; it now looks for version 5).

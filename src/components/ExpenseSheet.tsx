@@ -11,14 +11,18 @@ import { exponentOf, COMMON_CURRENCIES, isCurrencyCode } from "@/lib/money/curre
 import Decimal from "decimal.js";
 import { convertMinor, formatMoney, normaliseRate, parseAmount, rateFromAmounts, toDecimalString } from "@/lib/money/money";
 import { describeExpenseChange } from "@/lib/ledger/history";
+import { walletState } from "@/lib/ledger/wallets";
+import type { LocalTopup, LocalWallet } from "@/lib/local/types";
+import { CreditCard } from "lucide-react";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
 import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { CATEGORIES, categoryOf } from "./categories";
 
 type SplitMode = "equal" | "exact" | "percent" | "shares";
 
-export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMembers, expense, lastExpense }: {
+export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMembers, expense, lastExpense, wallets = [], topups = [], expenses = [] }: {
   open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; expense: LocalExpense | null; lastExpense: LocalExpense | null;
+  wallets?: LocalWallet[]; topups?: LocalTopup[]; expenses?: LocalExpense[];
 }) {
   // People removed from the trip still show up in old expenses that include them.
   const members = useMemo(() => {
@@ -33,6 +37,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   const [category, setCategory] = useState("food");
   const [date, setDate] = useState(todayLocal());
   const [payer, setPayer] = useState(owner?.id ?? "");
+  const [walletId, setWalletId] = useState<string | null>(null);
   const [mode, setMode] = useState<SplitMode>("equal");
   const [equalIds, setEqualIds] = useState<string[]>([]);
   const [exact, setExact] = useState<Record<string, string>>({});
@@ -60,6 +65,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       setCategory(expense.category);
       setDate(expense.localDate);
       setPayer(expense.payerMemberId);
+      setWalletId(expense.walletId ?? null);
       setNotes(expense.notes ?? "");
       setRateOverride(expense.fxMethod === "manual" ? expense.fxRate : "");
       setCharged("");
@@ -77,7 +83,10 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       setTitle("");
       setCategory(lastExpense?.category ?? "food");
       setDate(todayLocal());
-      setPayer(owner?.id ?? "");
+      // Smart default: if the last expense went on a shared card, this one probably does too.
+      const lastCard = lastExpense?.walletId ? wallets.find((w) => w.id === lastExpense.walletId) : undefined;
+      setWalletId(lastCard?.id ?? null);
+      setPayer(lastCard?.holderMemberId ?? owner?.id ?? "");
       setNotes("");
       setRateOverride("");
       setCharged("");
@@ -106,6 +115,11 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   const original = parseAmount(amountStr || "0", currency) ?? 0n;
   const foreign = currency !== trip.baseCurrency;
 
+  // Paying with a shared card in its own currency: the real cost is what you paid to load it.
+  const wallet = walletId ? wallets.find((w) => w.id === walletId) ?? null : null;
+  const cardRate = useMemo(() => (wallet && wallet.currency === currency && currency !== trip.baseCurrency
+    ? walletState(wallet, topups, expenses, trip.baseCurrency).cardRate : null), [wallet, currency, topups, expenses, trip.baseCurrency]);
+
   const rate: { value: string; method: FxMethod; date: string | null } | null = useMemo(() => {
     if (!foreign) return { value: "1", method: "same", date: null };
     const chargedMinor = charged ? parseAmount(charged, trip.baseCurrency) : null;
@@ -115,8 +129,12 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
     if (rateOverride) {
       try { return { value: normaliseRate(rateOverride), method: "manual", date }; } catch { return null; }
     }
+    if (cardRate) {
+      try { return { value: normaliseRate(cardRate), method: "manual", date }; } catch { /* fall through */ }
+    }
     return fx ? { value: fx.rate, method: fx.method, date: fx.rateDate } : null;
-  }, [foreign, charged, original, currency, trip.baseCurrency, rateOverride, fx, date]);
+  }, [foreign, charged, original, currency, trip.baseCurrency, rateOverride, cardRate, fx, date]);
+  const usingCardRate = !!cardRate && !charged && !rateOverride;
 
   const spec: SplitSpec = useMemo(() => {
     if (mode === "equal") return { type: "equal", members: equalIds };
@@ -166,7 +184,8 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       fxRateDate: rate.date,
       fxMethod: rate.method,
       fxRefRate: refRate,
-      payerMemberId: payer,
+      walletId: wallet ? wallet.id : null,
+      payerMemberId: wallet ? wallet.holderMemberId : payer,
       split: spec,
       notes: notes.trim() || null,
     });
@@ -259,6 +278,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
             <p className="text-owe">No saved rate for {currency} on this device. Enter the rate or what your card charged.</p>
           )}
           {rateInvalid ? <p className="mt-1 text-danger">Check the rate: digits and one dot, like 83.25.</p> : null}
+          {usingCardRate ? <p className="mt-1 text-muted">Using {wallet?.name}&apos;s load rate from your top-ups.</p> : null}
           {markup && markup.pct > 0.05 ? (
             <p className="mt-1 text-owe">Card markup {markup.pct}%: {formatMoney(markup.cost, trip.baseCurrency)} more than the official rate.</p>
           ) : null}
@@ -289,8 +309,13 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
 
       <p className="label">Paid by</p>
       <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
+        {wallets.map((w) => (
+          <button key={w.id} type="button" className="chip" aria-pressed={walletId === w.id} onClick={() => { setWalletId(w.id); setPayer(w.holderMemberId); }}>
+            <CreditCard size={16} /> {w.name}
+          </button>
+        ))}
         {members.map((m) => (
-          <button key={m.id} type="button" className="chip" aria-pressed={payer === m.id} onClick={() => setPayer(m.id)}>
+          <button key={m.id} type="button" className="chip" aria-pressed={!walletId && payer === m.id} onClick={() => { setWalletId(null); setPayer(m.id); }}>
             <Avatar name={m.displayName} id={m.id} size={22} /> {m.isOwner ? "You" : m.displayName}
           </button>
         ))}

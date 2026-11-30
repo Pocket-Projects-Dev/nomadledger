@@ -8,11 +8,12 @@
 -- If it stops with "relation ... does not exist", migration 001 hasn't been run.
 
 with
-tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger_entries'),('entity_history'),('sync_ops'),('payment_claims')),
+tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger_entries'),('entity_history'),('sync_ops'),('payment_claims'),('wallets'),('topups')),
 
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when to_regclass('public.topups') is not null and to_regclass('public.payment_claims') is not null then 6
     when to_regclass('public.payment_claims') is not null and to_regprocedure('public.nl_schema_version()') is not null then 5
     when to_regprocedure('public.nl_schema_version()') is not null
          and exists (select 1 from information_schema.columns where table_schema='public' and table_name='trips' and column_name='budget')
@@ -23,8 +24,8 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 5 then 'PASS' else 'FAIL' end as status,
-         case when v = 5 then 'Database is on version 5 (001–005 all run)'
+         case when v = 6 then 'PASS' else 'FAIL' end as status,
+         case when v = 6 then 'Database is on version 6 (001–006 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
@@ -38,8 +39,8 @@ c_rls as (
 ),
 c_policies as (
   select 'Security: owner-only access rules',
-         case when count(*) >= 20 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
-         format('%s rules found (20 expected); %s open to signed-out visitors', count(*),
+         case when count(*) >= 26 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
+         format('%s rules found (26 expected); %s open to signed-out visitors', count(*),
                 count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)))
   from pg_policies where schemaname = 'public' and tablename in (select name from tbl)
 ),
@@ -64,11 +65,11 @@ c_fn as (
 ),
 c_triggers as (
   select 'Integrity: ledger guard triggers',
-         case when count(*) = 6 then 'PASS' else 'FAIL' end,
-         format('%s of 6 present (zero-sum, insert-only, 4 change trackers)%s', count(*),
-                case when count(*) < 6 then ': re-run migration 001' else '' end)
+         case when count(*) = 8 then 'PASS' else 'FAIL' end,
+         format('%s of 8 present (zero-sum, insert-only, 6 change trackers)%s', count(*),
+                case when count(*) < 8 then ': re-run migrations 001 and 006' else '' end)
   from pg_trigger
-  where not tgisinternal and tgname in ('ledger_zero_sum','ledger_no_update','trips_touch','members_touch','expenses_touch','settlements_touch')
+  where not tgisinternal and tgname in ('ledger_zero_sum','ledger_no_update','trips_touch','members_touch','expenses_touch','settlements_touch','wallets_touch','topups_touch')
 ),
 c_deferred as (
   select 'Integrity: zero-sum check runs at commit',
@@ -79,11 +80,11 @@ c_deferred as (
 ),
 c_realtime as (
   select 'Sync: live updates enabled',
-         case when count(*) = 5 then 'PASS' else 'WARN' end,
-         case when count(*) = 5 then 'trips, people, expenses, payments and "I''ve paid" claims publish changes'
-              else format('%s of 5 tables publish changes. Sync still works; other devices just update on their 30-second timer.', count(*)) end
+         case when count(*) = 7 then 'PASS' else 'WARN' end,
+         case when count(*) = 7 then 'All 7 synced tables publish changes'
+              else format('%s of 7 tables publish changes. Sync still works; other devices just update on their 30-second timer.', count(*)) end
   from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public'
-    and tablename in ('trips','members','expenses','settlements','payment_claims')
+    and tablename in ('trips','members','expenses','settlements','payment_claims','wallets','topups')
 ),
 c_seq as (
   select 'Sync: change counter ahead of every row',
@@ -135,7 +136,22 @@ expected as (
   union all
   select s.id, s.to_member_id, -s.amount from public.settlements s where not s.deleted
 ),
-expected_net as (select source_id, member_id, sum(amount) amt from expected group by 1, 2),
+topup_doc as (
+  select case when to_regclass('public.topups') is null then '<table/>'::xml else query_to_xml($q$
+    select t.id as source_id, t.member_id, t.amount, t.deleted::int as deleted, (t.member_id <> w.holder_member_id)::int as counts, w.holder_member_id as holder
+    from public.topups t join public.wallets w on w.id = t.wallet_id $q$, false, false, '') end as doc
+),
+topup_rows as (
+  select x.source_id::uuid, x.member_id::uuid, x.amount::bigint, x.deleted::int = 1 as deleted, x.counts::int = 1 as counts, x.holder::uuid
+  from topup_doc d, xmltable('/table/row' passing d.doc columns source_id text path 'source_id', member_id text path 'member_id',
+                             amount text path 'amount', deleted text path 'deleted', counts text path 'counts', holder text path 'holder') x
+),
+expected_all as (
+  select * from expected
+  union all select source_id, member_id, amount from topup_rows where not deleted and counts
+  union all select source_id, holder, -amount from topup_rows where not deleted and counts
+),
+expected_net as (select source_id, member_id, sum(amount) amt from expected_all group by 1, 2),
 ledger_net as (select source_id, member_id, sum(amount) amt from public.ledger_entries group by 1, 2),
 mismatch as (
   select distinct coalesce(a.source_id, b.source_id) sid
@@ -156,6 +172,7 @@ c_orphans as (
   from public.ledger_entries l
   where (l.source_entity = 'expense' and not exists (select 1 from public.expenses e where e.id = l.source_id))
      or (l.source_entity = 'settlement' and not exists (select 1 from public.settlements s where s.id = l.source_id))
+     or (l.source_entity = 'topup' and not exists (select 1 from topup_rows t where t.source_id = l.source_id))
 ),
 c_people as (
   select 'Money: everyone in an expense belongs to its trip',
@@ -224,6 +241,21 @@ c_claims as (
              coalesce((xpath('/row/n/text()', query_to_xml($q$select count(*) as n from public.payment_claims where status = 'pending'$q$, false, true, '')))[1]::text::int, 0) end pending
   ) x
 ),
+c_cards as (
+  select 'Cards: card spends are paid by the card''s holder',
+         case when to_regclass('public.wallets') is null then 'INFO' when n = 0 then 'PASS' else 'FAIL' end,
+         case when to_regclass('public.wallets') is null then 'Shared cards arrive with migration 006'
+              when n = 0 then format('%s card(s), %s top-up(s)', cards, tops)
+              else format('%s card spend(s) paid by someone other than the holder', n) end
+  from (
+    select case when to_regclass('public.wallets') is null then 0 else
+             coalesce((xpath('/row/n/text()', query_to_xml($q$select count(*) as n from public.expenses e join public.wallets w on w.id = e.wallet_id
+               where not e.deleted and e.payer_member_id <> w.holder_member_id$q$, false, true, '')))[1]::text::int, 0) end n,
+           case when to_regclass('public.wallets') is null then 0 else
+             coalesce((xpath('/row/n/text()', query_to_xml($q$select count(*) as n from public.wallets where not deleted$q$, false, true, '')))[1]::text::int, 0) end cards,
+           (select count(*) from topup_rows where not deleted) tops
+  ) x
+),
 c_ops as (
   select 'Sync: retry log size',
          case when count(*) filter (where created_at < now() - interval '180 days') > 50000 then 'WARN' else 'INFO' end,
@@ -249,7 +281,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail
