@@ -1,0 +1,126 @@
+# Setup guide: browser only, no terminal
+
+About 30 minutes. You'll do four things: put the code on GitHub, set up the database on Supabase, deploy on Vercel, and point your GoDaddy domain at Vercel.
+
+Dashboard menu names can shift slightly over time. If a label doesn't match exactly, look for the closest one.
+
+---
+
+## 1. GitHub: put the code online
+
+1. Unzip `nomadledger.zip` on your computer.
+2. On github.com, click **+ → New repository**. Name it `nomadledger`, choose **Private**, and don't add a README. Click **Create repository**.
+3. On the empty repo page, click **uploading an existing file**.
+4. Open the unzipped `nomadledger` folder, select **everything inside it** (not the folder itself), and drag it into the browser window.
+   - GitHub accepts at most 100 files per upload. This project is under that. If GitHub complains, upload `src` in a second batch.
+   - **Mac:** Finder hides files starting with a dot. Press **Cmd + Shift + .** in Finder to show them before you select everything.
+5. Click **Commit changes**.
+6. Check that `.gitignore` and the `.github` folder appear in the repo. If not, follow `docs/DOTFILES.md` to create them in the browser.
+
+**Easier option for later updates:** install GitHub Desktop (a normal app, not a terminal). Uploading new versions through the website never deletes old files, and GitHub Desktop does.
+
+## 2. Supabase: create the database
+
+### 2a. Project and keys
+1. On supabase.com, click **New project**. Choose a region near you (for India, Mumbai). Save the database password somewhere safe.
+2. Wait for it to finish setting up.
+3. Go to **Project Settings → API Keys**. If you only see long keys starting with `eyJ`, click the option to create the new **publishable and secret keys**.
+4. Copy three values into a note. You'll paste them into Vercel:
+   - **Project URL** (looks like `https://abcd1234.supabase.co`)
+   - **Publishable key** (starts with `sb_publishable_`)
+   - **Secret key** (starts with `sb_secret_`). Treat it like a password.
+
+### 2b. Run the three SQL files, in order
+1. Open **SQL Editor** in the left sidebar and click **New query**.
+2. On GitHub, open `database/migrations/001_schema.sql`, click the copy button, paste it into the SQL Editor, and click **Run**. You should see "Success. No rows returned".
+3. Do the same for `002_security.sql`, then `003_sync_function.sql`.
+4. Tick them off in `database/MIGRATIONS_LOG.md`.
+
+### 2c. Let iPhones sign in with a code
+On iPhone, a sign-in *link* opens Safari instead of the installed app. A 6-digit *code* typed into the app avoids that.
+1. Go to **Authentication → Emails** (email templates).
+2. Open the **Magic Link** template. Add this line near the top of the message body:
+   `Your sign-in code: {{ .Token }}`
+3. Do the same in the **Confirm signup** template, which is what first-time users receive.
+4. Save both.
+
+### 2d. Allowed web addresses
+1. Go to **Authentication → URL Configuration**.
+2. **Site URL:** your domain, for example `https://nomadledger.in`. Use the Vercel address (step 3) until the domain works, then change it.
+3. **Redirect URLs:** add
+   - `https://YOUR-DOMAIN/**`
+   - `https://*.vercel.app/**`
+4. Save. If you skip this, sign-in links and Google sign-in fail with a redirect error.
+
+### 2e. Optional: Google sign-in
+Go to **Authentication → Sign In / Providers → Google**. It needs a Google Cloud OAuth client; the Supabase page links to Google's instructions and shows the callback URL to paste there. Skip this and email codes still work.
+
+### 2f. Before real trips: two settings worth knowing
+- **Email sending limit.** Supabase's built-in email sender only allows a few emails per hour. Before friends start signing in, add your own email provider under **Authentication → Emails → SMTP settings**.
+- **Pausing.** Free projects are paused after about a week without activity. Your data is kept, but the app can't sync until you click **Resume** in the dashboard. Upgrade to a paid plan before you depend on it during a trip.
+
+## 3. Vercel: deploy
+
+1. On vercel.com, click **Add New → Project** and import the `nomadledger` repository from GitHub.
+2. Leave the build settings as they are; Vercel detects Next.js.
+3. Open **Environment Variables** and add all three:
+
+   | Name | Value |
+   | --- | --- |
+   | `NEXT_PUBLIC_SUPABASE_URL` | Project URL from 2a |
+   | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key from 2a |
+   | `SUPABASE_SECRET_KEY` | Secret key from 2a |
+
+4. Click **Deploy**. When it finishes, open the `.vercel.app` address.
+   - If you see **"Almost there"**, an environment variable is missing. Add it under **Settings → Environment Variables**, then **Deployments → ⋯ → Redeploy**. Public variables are built into the app, so they only take effect after a redeploy.
+5. Every future commit to `main` deploys automatically.
+
+## 4. GoDaddy: connect your domain
+
+1. In Vercel, open the project, go to **Settings → Domains**, type your domain, and click **Add**. Add both `yourdomain.com` and `www.yourdomain.com`.
+2. Vercel shows the exact records it wants. Copy **those** values; they differ between projects. Typically:
+   - an **A** record for `@`, pointing to an IP address Vercel shows
+   - a **CNAME** record for `www`, pointing to something ending in `vercel-dns-017.com` (or similar)
+3. In GoDaddy, go to **My Products → your domain → DNS**.
+   - Delete GoDaddy's default **A** record for `@` (the "Parked" one). If you leave it, your domain keeps showing a GoDaddy page.
+   - Edit the existing **CNAME** for `www` to Vercel's value instead of adding a second one.
+   - Add Vercel's **A** record.
+4. Wait. It's usually under an hour, sometimes longer. Vercel shows "Valid Configuration" and sets up HTTPS on its own.
+5. Go back to Supabase **URL Configuration** (2d) and set the Site URL to your domain.
+
+## 5. First run on your phone
+
+1. Open your domain in **Safari** (iPhone) or **Chrome** (Android).
+2. **Install it first:**
+   - iPhone: Share → Add to Home Screen.
+   - Android: tap Install when prompted.
+3. Open it **from the Home Screen icon** and sign in with the emailed code. On iPhone, sign in inside the installed app, not in Safari, because they don't share data.
+4. Open Settings (the gear) and add your name and UPI ID.
+5. Create a trip, add people, add an expense.
+
+### Prove offline works before you travel
+1. Turn on airplane mode.
+2. Add five expenses, edit one, delete one. The header pill should say *Offline · N saved here*, and each row shows a small cloud icon.
+3. Close the app completely and reopen it, still in airplane mode. Everything should still be there.
+4. Turn airplane mode off and open the app. The pill should move to *Syncing* and then *Synced*.
+5. On a laptop, sign in with the same email. The same expenses should appear.
+
+If step 4 doesn't sync, tap the pill. It lists exactly what's waiting and why.
+
+## Updating the app later
+
+1. Replace the changed files in the repo (GitHub Desktop is the safest way).
+2. If the update includes a new file in `database/migrations/`, **run it in the Supabase SQL Editor before you merge**. Code deploys automatically; the database doesn't.
+
+## When something goes wrong
+
+| What you see | Likely cause | Fix |
+| --- | --- | --- |
+| "Almost there" page | Environment variable missing | Add it in Vercel, then redeploy |
+| Sign-in link says redirect not allowed | URL Configuration incomplete | Add your domain and `https://*.vercel.app/**` (2d) |
+| No code in the email | Template not edited | Add `{{ .Token }}` to both templates (2c) |
+| Pill says "N need review" | Same item changed on two devices, or the server refused one | Tap the pill and choose a version, or read the reason |
+| Pill says "Sign in to sync" | Session expired | Settings → sign in again; nothing on the phone is lost |
+| Sync paused, "Server error 500" | A migration wasn't run, or the project is paused | Check `MIGRATIONS_LOG.md`; resume the project in Supabase |
+| Shared link says "isn't active" | Trip not synced yet, or `SUPABASE_SECRET_KEY` missing | Open the app online once; check the Vercel variable |
+| Domain still shows GoDaddy page | Parked A record still there | Delete it in GoDaddy DNS |

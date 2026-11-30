@@ -1,0 +1,90 @@
+import type { SplitSpec } from "../ledger/split.ts";
+
+export type LocalTrip = {
+  id: string;
+  name: string;
+  emoji: string;
+  baseCurrency: string;
+  startDate: string | null;
+  endDate: string | null;
+  simplifyDebts: boolean;
+  shareToken: string | null;
+  version: number; // last version the server confirmed (0 = never synced)
+  deleted: boolean;
+  updatedAt: string;
+};
+
+export type LocalMember = {
+  id: string;
+  tripId: string;
+  displayName: string;
+  upiId: string | null;
+  isOwner: boolean;
+  version: number;
+  deleted: boolean;
+  updatedAt: string;
+};
+
+export type FxMethod = "same" | "daily" | "manual" | "provisional";
+
+export type LocalExpense = {
+  id: string;
+  tripId: string;
+  title: string;
+  category: string;
+  localDate: string;
+  originalAmount: string;
+  originalCurrency: string;
+  fxRate: string;
+  fxRateDate: string | null;
+  fxMethod: FxMethod;
+  baseAmount: string;
+  payerMemberId: string;
+  split: SplitSpec;
+  shares: Record<string, string>;
+  notes: string | null;
+  version: number;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LocalSettlement = {
+  id: string;
+  tripId: string;
+  fromMemberId: string;
+  toMemberId: string;
+  amount: string;
+  method: "upi" | "cash" | "bank" | "other";
+  note: string | null;
+  localDate: string;
+  version: number;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type LocalHistory = {
+  id: number;
+  tripId: string;
+  entity: string;
+  entityId: string;
+  version: number;
+  deleted: boolean;
+  snapshot: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type LocalConflict = {
+  entityKey: string;
+  entity: "trip" | "member" | "expense" | "settlement";
+  entityId: string;
+  tripId: string;
+  serverVersion: number;
+  serverRow: Record<string, unknown>;
+  detectedAt: string;
+};
+
+export type FxCacheRow = { key: string; pair: string; date: string; rate: string; rateDate: string; fetchedAt: string };
+
+export type MetaRow = { key: string; value: unknown };

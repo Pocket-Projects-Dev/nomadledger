@@ -1,0 +1,68 @@
+"use client";
+import Dexie, { type Table } from "dexie";
+import type { OutboxRecord } from "../sync/outbox";
+import type {
+  FxCacheRow,
+  LocalConflict,
+  LocalExpense,
+  LocalHistory,
+  LocalMember,
+  LocalSettlement,
+  LocalTrip,
+  MetaRow,
+} from "./types";
+
+export class NomadDB extends Dexie {
+  trips!: Table<LocalTrip, string>;
+  members!: Table<LocalMember, string>;
+  expenses!: Table<LocalExpense, string>;
+  settlements!: Table<LocalSettlement, string>;
+  history!: Table<LocalHistory, number>;
+  outbox!: Table<OutboxRecord, string>;
+  conflicts!: Table<LocalConflict, string>;
+  fx!: Table<FxCacheRow, string>;
+  meta!: Table<MetaRow, string>;
+
+  constructor() {
+    super("nomadledger");
+    this.version(1).stores({
+      trips: "id, updatedAt",
+      members: "id, tripId",
+      expenses: "id, tripId, localDate",
+      settlements: "id, tripId",
+      history: "id, entityId, tripId",
+      outbox: "entityKey, opId, createdAt, status, tripId",
+      conflicts: "entityKey, tripId",
+      fx: "key, pair, date",
+      meta: "key",
+    });
+  }
+}
+
+let instance: NomadDB | null = null;
+
+/** Browser-only. The app shell never renders on the server, so this is never called there. */
+export function getDb(): NomadDB {
+  if (!instance) instance = new NomadDB();
+  return instance;
+}
+
+export async function getMeta<T>(key: string): Promise<T | undefined> {
+  const row = await getDb().meta.get(key);
+  return row?.value as T | undefined;
+}
+
+export async function setMeta(key: string, value: unknown): Promise<void> {
+  await getDb().meta.put({ key, value });
+}
+
+/** Wipe everything on this device (used when a different account signs in). */
+export async function clearLocalData(): Promise<void> {
+  const db = getDb();
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.history, db.outbox, db.conflicts, db.meta], async () => {
+    await Promise.all([
+      db.trips.clear(), db.members.clear(), db.expenses.clear(), db.settlements.clear(),
+      db.history.clear(), db.outbox.clear(), db.conflicts.clear(), db.meta.clear(),
+    ]);
+  });
+}

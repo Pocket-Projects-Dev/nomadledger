@@ -1,0 +1,300 @@
+"use client";
+import { v7 as uuidv7 } from "uuid";
+import { getDb, getMeta, setMeta } from "./db";
+import { coalesce, entityKeyOf, type OutboxRecord } from "../sync/outbox";
+import { computeExpense } from "../sync/compute";
+import { localFromRow } from "./rows";
+import type { SplitSpec } from "../ledger/split";
+import type { FxMethod, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types";
+
+/* ---------- clocks ---------- */
+
+let lastStamp = 0;
+/** Strictly increasing timestamps, so queued changes keep their exact order. */
+export function stamp(): string {
+  let t = Date.now();
+  if (t <= lastStamp) t = lastStamp + 1;
+  lastStamp = t;
+  return new Date(t).toISOString();
+}
+
+export function todayLocal(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+const notifyWrite = () => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("nl:write"));
+};
+
+/* ---------- payloads sent to the server ---------- */
+
+const tripData = (t: LocalTrip) => ({
+  name: t.name, emoji: t.emoji, baseCurrency: t.baseCurrency, startDate: t.startDate,
+  endDate: t.endDate, simplifyDebts: t.simplifyDebts, shareToken: t.shareToken,
+});
+const memberData = (m: LocalMember) => ({ tripId: m.tripId, displayName: m.displayName, upiId: m.upiId, isOwner: m.isOwner });
+const expenseData = (e: LocalExpense) => ({
+  tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
+  originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
+  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, payerMemberId: e.payerMemberId,
+  split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
+});
+const settlementData = (s: LocalSettlement) => ({
+  tripId: s.tripId, fromMemberId: s.fromMemberId, toMemberId: s.toMemberId,
+  amount: s.amount, method: s.method, note: s.note, localDate: s.localDate,
+});
+
+type Change =
+  | { entity: "trip"; row: LocalTrip }
+  | { entity: "member"; row: LocalMember }
+  | { entity: "expense"; row: LocalExpense }
+  | { entity: "settlement"; row: LocalSettlement };
+
+/** Apply changes locally and queue them, all in one IndexedDB transaction. Never touches the network. */
+async function commit(changes: Change[]): Promise<void> {
+  const db = getDb();
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.outbox], async () => {
+    for (const c of changes) {
+      let tripId: string;
+      let data: unknown;
+      if (c.entity === "trip") { await db.trips.put(c.row); tripId = c.row.id; data = tripData(c.row); }
+      else if (c.entity === "member") { await db.members.put(c.row); tripId = c.row.tripId; data = memberData(c.row); }
+      else if (c.entity === "expense") { await db.expenses.put(c.row); tripId = c.row.tripId; data = expenseData(c.row); }
+      else { await db.settlements.put(c.row); tripId = c.row.tripId; data = settlementData(c.row); }
+
+      const key = entityKeyOf(c.entity, c.row.id);
+      const existing = await db.outbox.get(key);
+      const record = coalesce(
+        existing,
+        { opId: uuidv7(), entity: c.entity, entityId: c.row.id, tripId, baseVersion: c.row.version, deleted: c.row.deleted, data },
+        stamp(),
+      );
+      await db.outbox.put(record);
+    }
+  });
+  notifyWrite();
+}
+
+/* ---------- profile ---------- */
+
+export type Profile = { displayName: string; upiId: string | null; homeCurrency: string };
+
+export async function getProfile(): Promise<Profile> {
+  return (await getMeta<Profile>("profile")) ?? { displayName: "", upiId: null, homeCurrency: "INR" };
+}
+
+export async function saveProfile(p: Profile): Promise<void> {
+  await setMeta("profile", p);
+}
+
+/* ---------- trips ---------- */
+
+export async function createTrip(input: {
+  name: string; emoji: string; baseCurrency: string; startDate: string | null; endDate: string | null;
+}): Promise<string> {
+  const profile = await getProfile();
+  const now = stamp();
+  const trip: LocalTrip = {
+    id: uuidv7(), name: input.name.trim(), emoji: input.emoji, baseCurrency: input.baseCurrency,
+    startDate: input.startDate, endDate: input.endDate, simplifyDebts: true, shareToken: null,
+    version: 0, deleted: false, updatedAt: now,
+  };
+  const owner: LocalMember = {
+    id: uuidv7(), tripId: trip.id, displayName: profile.displayName || "You", upiId: profile.upiId,
+    isOwner: true, version: 0, deleted: false, updatedAt: stamp(),
+  };
+  await commit([{ entity: "trip", row: trip }, { entity: "member", row: owner }]);
+  return trip.id;
+}
+
+export async function updateTrip(id: string, patch: Partial<Omit<LocalTrip, "id" | "version">>): Promise<void> {
+  const t = await getDb().trips.get(id);
+  if (!t) return;
+  await commit([{ entity: "trip", row: { ...t, ...patch, updatedAt: stamp() } }]);
+}
+
+export async function enableShare(tripId: string): Promise<string> {
+  const t = await getDb().trips.get(tripId);
+  if (!t) throw new Error("Trip not found");
+  if (t.shareToken) return t.shareToken;
+  const token = uuidv7();
+  await updateTrip(tripId, { shareToken: token });
+  return token;
+}
+
+export async function revokeShare(tripId: string): Promise<void> {
+  await updateTrip(tripId, { shareToken: null });
+}
+
+/* ---------- members ---------- */
+
+export async function saveMember(input: { id?: string; tripId: string; displayName: string; upiId: string | null }): Promise<string> {
+  const db = getDb();
+  const existing = input.id ? await db.members.get(input.id) : undefined;
+  const row: LocalMember = existing
+    ? { ...existing, displayName: input.displayName.trim(), upiId: input.upiId, updatedAt: stamp() }
+    : { id: uuidv7(), tripId: input.tripId, displayName: input.displayName.trim(), upiId: input.upiId, isOwner: false, version: 0, deleted: false, updatedAt: stamp() };
+  await commit([{ entity: "member", row }]);
+  return row.id;
+}
+
+export async function removeMember(id: string): Promise<void> {
+  const m = await getDb().members.get(id);
+  if (!m || m.isOwner) return;
+  await commit([{ entity: "member", row: { ...m, deleted: true, updatedAt: stamp() } }]);
+}
+
+/* ---------- expenses ---------- */
+
+export type ExpenseInput = {
+  id?: string;
+  tripId: string;
+  title: string;
+  category: string;
+  localDate: string;
+  originalAmount: string;
+  originalCurrency: string;
+  fxRate: string;
+  fxRateDate: string | null;
+  fxMethod: FxMethod;
+  payerMemberId: string;
+  split: SplitSpec;
+  notes: string | null;
+};
+
+export async function saveExpense(input: ExpenseInput): Promise<string> {
+  const db = getDb();
+  const trip = await db.trips.get(input.tripId);
+  if (!trip) throw new Error("Trip not found");
+  const fxRate = input.originalCurrency === trip.baseCurrency ? "1" : input.fxRate;
+  const fxMethod: FxMethod = input.originalCurrency === trip.baseCurrency ? "same" : input.fxMethod;
+  const computed = computeExpense({
+    originalAmount: input.originalAmount, originalCurrency: input.originalCurrency, baseCurrency: trip.baseCurrency,
+    fxRate, payerMemberId: input.payerMemberId, split: input.split,
+  });
+  const existing = input.id ? await db.expenses.get(input.id) : undefined;
+  const now = stamp();
+  const row: LocalExpense = {
+    id: existing?.id ?? uuidv7(),
+    tripId: input.tripId,
+    title: input.title.trim(),
+    category: input.category,
+    localDate: input.localDate,
+    originalAmount: input.originalAmount,
+    originalCurrency: input.originalCurrency,
+    fxRate,
+    fxRateDate: input.originalCurrency === trip.baseCurrency ? null : input.fxRateDate,
+    fxMethod,
+    baseAmount: computed.baseAmount,
+    payerMemberId: input.payerMemberId,
+    split: input.split,
+    shares: computed.shares,
+    notes: input.notes,
+    version: existing?.version ?? 0,
+    deleted: false,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await commit([{ entity: "expense", row }]);
+  return row.id;
+}
+
+export async function setExpenseDeleted(id: string, deleted: boolean): Promise<void> {
+  const e = await getDb().expenses.get(id);
+  if (!e) return;
+  await commit([{ entity: "expense", row: { ...e, deleted, updatedAt: stamp() } }]);
+}
+
+export async function duplicateExpense(id: string): Promise<string | null> {
+  const e = await getDb().expenses.get(id);
+  if (!e) return null;
+  return saveExpense({
+    tripId: e.tripId, title: e.title, category: e.category, localDate: todayLocal(),
+    originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
+    fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+  });
+}
+
+/* ---------- settlements ---------- */
+
+export async function saveSettlement(input: {
+  id?: string; tripId: string; fromMemberId: string; toMemberId: string; amount: string;
+  method: LocalSettlement["method"]; note: string | null; localDate: string;
+}): Promise<string> {
+  const db = getDb();
+  const existing = input.id ? await db.settlements.get(input.id) : undefined;
+  const now = stamp();
+  const row: LocalSettlement = {
+    id: existing?.id ?? uuidv7(), tripId: input.tripId, fromMemberId: input.fromMemberId, toMemberId: input.toMemberId,
+    amount: input.amount, method: input.method, note: input.note, localDate: input.localDate,
+    version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
+  };
+  await commit([{ entity: "settlement", row }]);
+  return row.id;
+}
+
+export async function setSettlementDeleted(id: string, deleted: boolean): Promise<void> {
+  const s = await getDb().settlements.get(id);
+  if (!s) return;
+  await commit([{ entity: "settlement", row: { ...s, deleted, updatedAt: stamp() } }]);
+}
+
+/* ---------- review queue ---------- */
+
+/** Keep the version on this device: requeue it on top of the server's version. */
+export async function resolveKeepMine(entityKey: string): Promise<void> {
+  const db = getDb();
+  await db.transaction("rw", [db.outbox, db.conflicts], async () => {
+    const c = await db.conflicts.get(entityKey);
+    const rec = await db.outbox.get(entityKey);
+    if (c && rec) await db.outbox.put({ ...rec, baseVersion: c.serverVersion, status: "pending", lastError: null, opId: uuidv7() });
+    await db.conflicts.delete(entityKey);
+  });
+  notifyWrite();
+}
+
+/** Throw away this device's change and take the server's version. */
+export async function resolveUseServer(entityKey: string): Promise<void> {
+  const db = getDb();
+  await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements], async () => {
+    const c = await db.conflicts.get(entityKey);
+    if (c) await putServerRow(c.entity, c.serverRow);
+    await db.outbox.delete(entityKey);
+    await db.conflicts.delete(entityKey);
+  });
+}
+
+export async function retryRejected(entityKey: string): Promise<void> {
+  const db = getDb();
+  const rec = await db.outbox.get(entityKey);
+  if (rec) await db.outbox.put({ ...rec, status: "pending", lastError: null, opId: uuidv7() });
+  notifyWrite();
+}
+
+/** Drop a change the server refused. Unsynced records are removed; synced ones are re-downloaded. */
+export async function discardRejected(entityKey: string): Promise<void> {
+  const db = getDb();
+  const rec: OutboxRecord | undefined = await db.outbox.get(entityKey);
+  if (!rec) return;
+  await db.outbox.delete(entityKey);
+  if (rec.baseVersion === 0) {
+    if (rec.entity === "trip") await db.trips.delete(rec.entityId);
+    else if (rec.entity === "member") await db.members.delete(rec.entityId);
+    else if (rec.entity === "expense") await db.expenses.delete(rec.entityId);
+    else await db.settlements.delete(rec.entityId);
+  } else {
+    await setMeta("cursor", 0); // full re-download restores the server copy
+  }
+  notifyWrite();
+}
+
+export async function putServerRow(entity: string, row: Record<string, unknown>): Promise<void> {
+  const db = getDb();
+  const local = localFromRow(entity, row);
+  if (entity === "trip") await db.trips.put(local as LocalTrip);
+  else if (entity === "member") await db.members.put(local as LocalMember);
+  else if (entity === "expense") await db.expenses.put(local as LocalExpense);
+  else await db.settlements.put(local as LocalSettlement);
+}

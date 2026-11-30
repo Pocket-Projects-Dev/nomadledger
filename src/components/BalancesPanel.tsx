@@ -1,0 +1,174 @@
+"use client";
+import { useEffect, useState } from "react";
+import { ArrowRight, Trash2 } from "lucide-react";
+import { saveSettlement, setSettlementDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
+import type { TripSummary } from "@/lib/ledger/summary";
+import type { LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
+import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
+import { buildUpiLink } from "@/lib/upi";
+import { Avatar, Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast } from "./ui";
+
+type Pending = { from: string; to: string; amount: bigint };
+
+export function BalancesPanel({ trip, members, allMembers, settlements, summary }: {
+  trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; settlements: LocalSettlement[]; summary: TripSummary;
+}) {
+  const [settle, setSettle] = useState<Pending | null>(null);
+  const member = (id: string) => allMembers.find((m) => m.id === id);
+  const label = (id: string) => (member(id)?.isOwner ? "You" : member(id)?.displayName ?? "Someone");
+  const paid = settlements.filter((s) => !s.deleted).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+
+  return (
+    <div className="space-y-6">
+      <section>
+        <div className="mb-2 flex items-center justify-between">
+          <h2 className="display text-[18px] font-bold">Who pays whom</h2>
+          <label className="flex items-center gap-2 text-[13px] text-muted">
+            <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={trip.simplifyDebts} onChange={(e) => void updateTrip(trip.id, { simplifyDebts: e.target.checked })} />
+            Fewest payments
+          </label>
+        </div>
+        {summary.transfers.length === 0 ? (
+          <Empty title="All square" body={summary.totalSpent > 0n ? "Nobody owes anybody. Nice." : "Balances appear here once you log expenses."} />
+        ) : (
+          <ul className="space-y-2">
+            {summary.transfers.map((t) => (
+              <li key={`${t.from}-${t.to}`} className="card flex items-center gap-3 p-3">
+                <Avatar name={member(t.from)?.displayName ?? "?"} id={t.from} size={30} />
+                <span className="min-w-0 flex-1 text-[15px]">
+                  <span className="font-semibold">{label(t.from)}</span>
+                  <ArrowRight size={14} className="mx-1.5 inline text-muted" aria-label="pays" />
+                  <span className="font-semibold">{label(t.to)}</span>
+                  <Money minor={t.amount} currency={trip.baseCurrency} className="block text-[15px]" />
+                </span>
+                <button className="btn btn-primary min-h-[38px] px-3 text-[14px]" onClick={() => setSettle({ from: t.from, to: t.to, amount: t.amount })}>Settle</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {trip.simplifyDebts && summary.transfers.length > 0 ? (
+          <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Everyone ends up exactly where their own balance says.</p>
+        ) : null}
+      </section>
+
+      <section>
+        <h2 className="display mb-2 text-[18px] font-bold">Balances</h2>
+        <ul className="card divide-y divide-[var(--border)]">
+          {members.map((m) => {
+            const v = summary.balances[m.id] ?? 0n;
+            return (
+              <li key={m.id} className="flex items-center gap-3 px-3 py-2.5">
+                <Avatar name={m.displayName} id={m.id} size={28} />
+                <span className="flex-1">{m.isOwner ? "You" : m.displayName}</span>
+                <span className="text-right text-[13px]">
+                  <span className="block text-muted">{v > 0n ? "is owed" : v < 0n ? "owes" : "settled"}</span>
+                  <RollingMoney minor={v < 0n ? -v : v} currency={trip.baseCurrency} className={`font-semibold ${v > 0n ? "text-owed" : v < 0n ? "text-owe" : "text-muted"}`} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      {paid.length > 0 ? (
+        <section>
+          <h2 className="display mb-2 text-[18px] font-bold">Payments recorded</h2>
+          <ul className="space-y-2">
+            {paid.map((s) => (
+              <li key={s.id} className="card flex items-center gap-3 p-3 text-[14px]">
+                <span className="flex-1">
+                  {label(s.fromMemberId)} paid {label(s.toMemberId)} · <Money minor={s.amount} currency={trip.baseCurrency} className="font-semibold" />
+                  <span className="block text-[12px] text-muted">{methodLabel(s.method)} · {s.localDate}</span>
+                </span>
+                <button
+                  className="grid size-9 place-items-center rounded-lg text-muted"
+                  aria-label="Remove payment"
+                  onClick={() => {
+                    void setSettlementDeleted(s.id, true);
+                    toast("Payment removed", { label: "Undo", run: () => void setSettlementDeleted(s.id, false) });
+                  }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <SettleSheet pending={settle} onClose={() => setSettle(null)} trip={trip} members={allMembers} />
+    </div>
+  );
+}
+
+const methodLabel = (m: LocalSettlement["method"]) => ({ upi: "UPI", cash: "Cash", bank: "Bank transfer", other: "Other" })[m];
+
+function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | null; onClose: () => void; trip: LocalTrip; members: LocalMember[] }) {
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState<LocalSettlement["method"]>("upi");
+  const [qr, setQr] = useState<string | null>(null);
+
+  const from = members.find((m) => m.id === pending?.from);
+  const to = members.find((m) => m.id === pending?.to);
+  const minor = parseAmount(amount || "0", trip.baseCurrency) ?? 0n;
+  const isInr = trip.baseCurrency === "INR";
+  const youPay = !!from?.isOwner;
+  const youReceive = !!to?.isOwner;
+  const upiLink = isInr && to?.upiId && minor > 0n
+    ? buildUpiLink({ upiId: to.upiId, name: to.displayName, amount: toDecimalString(minor, "INR"), note: trip.name })
+    : null;
+
+  useEffect(() => {
+    if (pending) { setAmount(toDecimalString(pending.amount, trip.baseCurrency)); setMethod(isInr ? "upi" : "bank"); }
+  }, [pending, trip.baseCurrency, isInr]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!upiLink) { setQr(null); return; }
+    void import("qrcode").then((QR) => QR.toDataURL(upiLink, { margin: 1, width: 220 })).then((url) => { if (!cancelled) setQr(url); }).catch(() => setQr(null));
+    return () => { cancelled = true; };
+  }, [upiLink]);
+
+  if (!pending || !from || !to) return null;
+
+  const request = `Hi ${from.displayName}, your share for ${trip.name} is ${formatMoney(minor, trip.baseCurrency)}.${to.upiId ? ` UPI: ${to.upiId}` : ""}${upiLink ? `\n${upiLink}` : ""}`;
+
+  async function record() {
+    if (minor <= 0n || !pending) return;
+    await saveSettlement({ tripId: trip.id, fromMemberId: pending.from, toMemberId: pending.to, amount: minor.toString(), method, note: null, localDate: todayLocal() });
+    haptic(20);
+    toast(`Recorded: ${from!.isOwner ? "You" : from!.displayName} paid ${to!.isOwner ? "you" : to!.displayName}`);
+    onClose();
+  }
+
+  return (
+    <Sheet open onClose={onClose} title={youReceive ? `${from.displayName} pays you` : youPay ? `You pay ${to.displayName}` : `${from.displayName} pays ${to.displayName}`}
+      footer={<button className="btn btn-primary w-full" disabled={minor <= 0n} onClick={() => void record()}>{youReceive ? "Record payment received" : "Record payment"}</button>}>
+      <label className="label" htmlFor="settle-amount">Amount ({trip.baseCurrency})</label>
+      <input id="settle-amount" className="field num text-[20px] font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
+      {minor > 0n && minor < pending.amount ? <p className="mt-1 text-[13px] text-muted">Partial payment. The rest stays as a balance.</p> : null}
+
+      <p className="label mt-4">How</p>
+      <Segmented label="Payment method" value={method} onChange={setMethod} options={[{ value: "upi", label: "UPI" }, { value: "cash", label: "Cash" }, { value: "bank", label: "Bank" }, { value: "other", label: "Other" }]} />
+
+      {method === "upi" && youPay ? (
+        upiLink ? (
+          <div className="mt-4 rounded-xl bg-sunken p-4 text-center">
+            <a className="btn btn-primary w-full" href={upiLink}>Open UPI app to pay {formatMoney(minor, "INR")}</a>
+            {qr ? <img src={qr} alt={`UPI QR code to pay ${to.displayName}`} className="mx-auto mt-3 rounded-lg bg-white p-2" width={180} height={180} /> : null}
+            <p className="mt-2 text-[12px] text-muted">On a computer, scan the code with your phone. Come back and record the payment once it goes through.</p>
+          </div>
+        ) : (
+          <p className="mt-3 text-[13px] text-owe">{!isInr ? "UPI works for INR trips only." : `${to.displayName} has no UPI ID yet. Add it in People.`}</p>
+        )
+      ) : null}
+
+      {youReceive ? (
+        <div className="mt-4 rounded-xl bg-sunken p-4">
+          <a className="btn btn-quiet w-full" href={`https://wa.me/?text=${encodeURIComponent(request)}`} target="_blank" rel="noreferrer">Ask on WhatsApp</a>
+          {!to.upiId && isInr ? <p className="mt-2 text-[12px] text-muted">Add your UPI ID in Settings so the request includes it.</p> : null}
+        </div>
+      ) : null}
+    </Sheet>
+  );
+}

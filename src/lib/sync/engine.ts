@@ -1,0 +1,206 @@
+"use client";
+import { getDb, getMeta, setMeta } from "../local/db";
+import { putServerRow } from "../local/repo";
+import { historyFromRow, localFromRow } from "../local/rows";
+import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "../local/types";
+import { getBrowserSupabase } from "../supabase/client";
+import { afterApplied, backoffDelay } from "./outbox";
+import type { OpResult, PullResponse } from "./schema";
+
+export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed_out";
+export type EngineState = { status: SyncStatus; lastSyncedAt: string | null; lastError: string | null };
+
+class AuthError extends Error {}
+
+const BATCH = 50;
+
+class SyncEngine {
+  private state: EngineState = { status: "idle", lastSyncedAt: null, lastError: null };
+  private listeners = new Set<() => void>();
+  private started = false;
+  private running = false;
+  private again = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private interval: ReturnType<typeof setInterval> | null = null;
+  private attempt = 0;
+  private cleanup: Array<() => void> = [];
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getState = () => this.state;
+
+  private set(patch: Partial<EngineState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((l) => l());
+  }
+
+  async start() {
+    if (this.started || typeof window === "undefined") return;
+    this.started = true;
+    const last = await getMeta<string>("lastSyncedAt");
+    this.set({ lastSyncedAt: last ?? null, status: navigator.onLine ? "idle" : "offline" });
+
+    const on = (target: EventTarget, ev: string, fn: () => void) => {
+      target.addEventListener(ev, fn);
+      this.cleanup.push(() => target.removeEventListener(ev, fn));
+    };
+    on(window, "online", () => { this.attempt = 0; this.requestSync(0); });
+    on(window, "offline", () => this.set({ status: "offline" }));
+    on(document, "visibilitychange", () => { if (document.visibilityState === "visible") this.requestSync(0); });
+    on(window, "nl:write", () => this.requestSync(2000));
+    this.interval = setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine) this.requestSync(0);
+    }, 30_000);
+
+    // Live updates only tell us to pull; their payloads are never trusted.
+    try {
+      const supabase = getBrowserSupabase();
+      const channel = supabase.channel("nl-changes");
+      for (const table of ["trips", "members", "expenses", "settlements"]) {
+        channel.on("postgres_changes", { event: "*", schema: "public", table }, () => this.requestSync(800));
+      }
+      channel.subscribe();
+      this.cleanup.push(() => { supabase.removeChannel(channel); });
+    } catch {
+      /* realtime is optional */
+    }
+    this.requestSync(0);
+  }
+
+  stop() {
+    this.cleanup.forEach((c) => c());
+    this.cleanup = [];
+    if (this.interval) clearInterval(this.interval);
+    if (this.timer) clearTimeout(this.timer);
+    this.started = false;
+  }
+
+  requestSync(delay = 0) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.run(), delay);
+  }
+
+  async run() {
+    if (this.running) { this.again = true; return; }
+    if (!navigator.onLine) { this.set({ status: "offline" }); return; }
+    this.running = true;
+    this.set({ status: "syncing", lastError: null });
+    try {
+      await this.push();
+      await this.pull();
+      const now = new Date().toISOString();
+      await setMeta("lastSyncedAt", now);
+      this.attempt = 0;
+      this.set({ status: "idle", lastSyncedAt: now });
+    } catch (e) {
+      if (e instanceof AuthError) {
+        this.set({ status: "signed_out", lastError: "Sign in again to sync. Your changes are safe on this device." });
+      } else {
+        const offline = !navigator.onLine || e instanceof TypeError;
+        this.set({ status: offline ? "offline" : "error", lastError: e instanceof Error ? e.message : "Sync failed" });
+        const delay = backoffDelay(this.attempt++);
+        this.requestSync(delay);
+      }
+    } finally {
+      this.running = false;
+      if (this.again) { this.again = false; this.requestSync(0); }
+    }
+  }
+
+  private async push() {
+    const db = getDb();
+    for (let round = 0; round < 40; round++) {
+      const batch = (await db.outbox.where("status").equals("pending").sortBy("createdAt")).slice(0, BATCH);
+      if (batch.length === 0) return;
+
+      const ops = batch.map((r) => ({
+        opId: r.opId, entity: r.entity, entityId: r.entityId, baseVersion: r.baseVersion,
+        deleted: r.deleted, data: r.data, clientTs: r.updatedAt,
+      }));
+      const res = await fetch("/api/sync/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ops }),
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (res.status === 401) throw new AuthError();
+      if (res.status === 400) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        await db.transaction("rw", db.outbox, async () => {
+          for (const r of batch) await db.outbox.put({ ...r, status: "rejected", attempts: r.attempts + 1, lastError: body.error ?? "Rejected by server" });
+        });
+        continue;
+      }
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+
+      const { results } = (await res.json()) as { results: OpResult[] };
+      const byOp = new Map(results.map((r) => [r.opId, r]));
+
+      await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements], async () => {
+        for (const sent of batch) {
+          const r = byOp.get(sent.opId);
+          if (!r) continue;
+          const current = await db.outbox.get(sent.entityKey);
+
+          if (r.status === "applied" || r.status === "duplicate") {
+            const version = r.version ?? Number(r.row?.version ?? sent.baseVersion + 1);
+            const next = afterApplied(current, sent.opId, version);
+            if (next === "delete") {
+              await db.outbox.delete(sent.entityKey);
+              if (r.row) await putServerRow(sent.entity, r.row); // server-computed amounts win
+            } else if (next) {
+              await db.outbox.put(next);
+              await this.setVersion(sent.entity, sent.entityId, version);
+            }
+          } else if (r.status === "conflict") {
+            if (current) await db.outbox.put({ ...current, status: "conflict", lastError: "Changed on another device" });
+            await db.conflicts.put({
+              entityKey: sent.entityKey, entity: sent.entity, entityId: sent.entityId, tripId: sent.tripId,
+              serverVersion: r.version ?? 0, serverRow: r.row ?? {}, detectedAt: new Date().toISOString(),
+            });
+          } else if (current && current.opId === sent.opId) {
+            await db.outbox.put({ ...current, status: "rejected", attempts: current.attempts + 1, lastError: r.error ?? "Rejected" });
+          }
+        }
+      });
+    }
+  }
+
+  private async setVersion(entity: string, id: string, version: number) {
+    const db = getDb();
+    if (entity === "trip") await db.trips.update(id, { version });
+    else if (entity === "member") await db.members.update(id, { version });
+    else if (entity === "expense") await db.expenses.update(id, { version });
+    else await db.settlements.update(id, { version });
+  }
+
+  private async pull() {
+    const db = getDb();
+    let cursor = (await getMeta<number>("cursor")) ?? 0;
+    for (let page = 0; page < 100; page++) {
+      const res = await fetch(`/api/sync/pull?since=${cursor}`, { cache: "no-store", credentials: "same-origin" });
+      if (res.status === 401) throw new AuthError();
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      const body = (await res.json()) as PullResponse;
+
+      await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.history, db.outbox, db.meta], async () => {
+        // Never overwrite something this device hasn't finished sending.
+        const pending = new Set((await db.outbox.toCollection().primaryKeys()) as string[]);
+        const keep = (entity: string, row: Record<string, unknown>) => !pending.has(`${entity}:${String(row.id)}`);
+        await db.trips.bulkPut(body.trips.filter((r) => keep("trip", r)).map((r) => localFromRow("trip", r) as LocalTrip));
+        await db.members.bulkPut(body.members.filter((r) => keep("member", r)).map((r) => localFromRow("member", r) as LocalMember));
+        await db.expenses.bulkPut(body.expenses.filter((r) => keep("expense", r)).map((r) => localFromRow("expense", r) as LocalExpense));
+        await db.settlements.bulkPut(body.settlements.filter((r) => keep("settlement", r)).map((r) => localFromRow("settlement", r) as LocalSettlement));
+        await db.history.bulkPut(body.history.map(historyFromRow));
+        await db.meta.put({ key: "cursor", value: body.cursor });
+      });
+      cursor = body.cursor;
+      if (!body.more) break;
+    }
+  }
+}
+
+export const syncEngine = new SyncEngine();

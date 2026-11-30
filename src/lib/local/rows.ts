@@ -1,0 +1,112 @@
+import type { LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTrip } from "./types.ts";
+import type { SplitSpec } from "../ledger/split.ts";
+
+/** Server rows arrive in snake_case with bigint columns as JSON numbers. Convert to device records. */
+
+const s = (v: unknown) => (v === null || v === undefined ? null : String(v));
+const str = (v: unknown) => String(v ?? "");
+const num = (v: unknown) => Number(v ?? 0);
+const amt = (v: unknown) => {
+  if (typeof v === "number") return BigInt(Math.trunc(v)).toString();
+  return BigInt(String(v ?? "0")).toString();
+};
+const sharesOf = (v: unknown): Record<string, string> => {
+  const obj = (v ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(obj).map(([k, x]) => [k, amt(x)]));
+};
+
+export function tripFromRow(r: Record<string, unknown>): LocalTrip {
+  return {
+    id: str(r.id),
+    name: str(r.name),
+    emoji: str(r.emoji),
+    baseCurrency: str(r.base_currency),
+    startDate: s(r.start_date),
+    endDate: s(r.end_date),
+    simplifyDebts: Boolean(r.simplify_debts),
+    shareToken: s(r.share_token),
+    version: num(r.version),
+    deleted: Boolean(r.deleted),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function memberFromRow(r: Record<string, unknown>): LocalMember {
+  return {
+    id: str(r.id),
+    tripId: str(r.trip_id),
+    displayName: str(r.display_name),
+    upiId: s(r.upi_id),
+    isOwner: Boolean(r.is_owner),
+    version: num(r.version),
+    deleted: Boolean(r.deleted),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function expenseFromRow(r: Record<string, unknown>): LocalExpense {
+  return {
+    id: str(r.id),
+    tripId: str(r.trip_id),
+    title: str(r.title),
+    category: str(r.category),
+    localDate: str(r.local_date),
+    originalAmount: amt(r.original_amount),
+    originalCurrency: str(r.original_currency),
+    fxRate: str(r.fx_rate),
+    fxRateDate: s(r.fx_rate_date),
+    fxMethod: str(r.fx_method) as LocalExpense["fxMethod"],
+    baseAmount: amt(r.base_amount),
+    payerMemberId: str(r.payer_member_id),
+    split: r.split as SplitSpec,
+    shares: sharesOf(r.shares),
+    notes: s(r.notes),
+    version: num(r.version),
+    deleted: Boolean(r.deleted),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function settlementFromRow(r: Record<string, unknown>): LocalSettlement {
+  return {
+    id: str(r.id),
+    tripId: str(r.trip_id),
+    fromMemberId: str(r.from_member_id),
+    toMemberId: str(r.to_member_id),
+    amount: amt(r.amount),
+    method: str(r.method) as LocalSettlement["method"],
+    note: s(r.note),
+    localDate: str(r.local_date),
+    version: num(r.version),
+    deleted: Boolean(r.deleted),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
+export function historyFromRow(r: Record<string, unknown>): LocalHistory {
+  return {
+    id: num(r.id),
+    tripId: str(r.trip_id),
+    entity: str(r.entity),
+    entityId: str(r.entity_id),
+    version: num(r.version),
+    deleted: Boolean(r.deleted),
+    snapshot: (r.snapshot ?? {}) as Record<string, unknown>,
+    createdAt: str(r.created_at),
+  };
+}
+
+export function localFromRow(entity: string, r: Record<string, unknown>) {
+  switch (entity) {
+    case "trip":
+      return tripFromRow(r);
+    case "member":
+      return memberFromRow(r);
+    case "expense":
+      return expenseFromRow(r);
+    default:
+      return settlementFromRow(r);
+  }
+}

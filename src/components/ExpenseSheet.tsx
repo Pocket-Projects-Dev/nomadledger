@@ -1,0 +1,406 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { Delete, Minus, Plus, Trash2 } from "lucide-react";
+import { getDb } from "@/lib/local/db";
+import { saveExpense, setExpenseDeleted, todayLocal } from "@/lib/local/repo";
+import { ensureRate, type RateResult } from "@/lib/fx/client";
+import { computeExpense } from "@/lib/sync/compute";
+import { validateSplit, type SplitSpec } from "@/lib/ledger/split";
+import { exponentOf, COMMON_CURRENCIES, isCurrencyCode } from "@/lib/money/currencies";
+import { formatMoney, normaliseRate, parseAmount, rateFromAmounts, toDecimalString } from "@/lib/money/money";
+import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
+import { Avatar, Money, Segmented, Sheet, haptic, toast } from "./ui";
+import { CATEGORIES, categoryOf } from "./categories";
+
+type SplitMode = "equal" | "exact" | "percent" | "shares";
+
+export function ExpenseSheet({ open, onClose, trip, members, expense, lastExpense }: {
+  open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[]; expense: LocalExpense | null; lastExpense: LocalExpense | null;
+}) {
+  const owner = members.find((m) => m.isOwner) ?? members[0];
+  const [amountStr, setAmountStr] = useState("");
+  const [currency, setCurrency] = useState(trip.baseCurrency);
+  const [title, setTitle] = useState("");
+  const [category, setCategory] = useState("food");
+  const [date, setDate] = useState(todayLocal());
+  const [payer, setPayer] = useState(owner?.id ?? "");
+  const [mode, setMode] = useState<SplitMode>("equal");
+  const [equalIds, setEqualIds] = useState<string[]>([]);
+  const [exact, setExact] = useState<Record<string, string>>({});
+  const [percent, setPercent] = useState<Record<string, string>>({});
+  const [shares, setShares] = useState<Record<string, number>>({});
+  const [fx, setFx] = useState<RateResult | null>(null);
+  const [fxLoading, setFxLoading] = useState(false);
+  const [rateOverride, setRateOverride] = useState("");
+  const [charged, setCharged] = useState("");
+  const [notes, setNotes] = useState("");
+  const [showSplit, setShowSplit] = useState(false);
+  const [showCurrency, setShowCurrency] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const held = useRef(false);
+
+  // Reset whenever the sheet opens, using the expense being edited or smart defaults from the last one.
+  useEffect(() => {
+    if (!open) return;
+    const ids = members.map((m) => m.id);
+    if (expense) {
+      setAmountStr(trimZeros(toDecimalString(BigInt(expense.originalAmount), expense.originalCurrency)));
+      setCurrency(expense.originalCurrency);
+      setTitle(expense.title);
+      setCategory(expense.category);
+      setDate(expense.localDate);
+      setPayer(expense.payerMemberId);
+      setNotes(expense.notes ?? "");
+      setRateOverride(expense.fxMethod === "manual" ? expense.fxRate : "");
+      setCharged("");
+      const sp = expense.split;
+      setMode(sp.type);
+      setEqualIds(sp.type === "equal" ? sp.members : ids);
+      setExact(sp.type === "exact" ? Object.fromEntries(Object.entries(sp.amounts).map(([k, v]) => [k, toDecimalString(BigInt(v), expense.originalCurrency)])) : {});
+      setPercent(sp.type === "percent" ? Object.fromEntries(Object.entries(sp.bps).map(([k, v]) => [k, String(v / 100)])) : {});
+      setShares(sp.type === "shares" ? sp.shares : Object.fromEntries(ids.map((id) => [id, 1])));
+      setShowSplit(sp.type !== "equal");
+      setFx(expense.fxMethod === "same" ? null : { rate: expense.fxRate, rateDate: expense.fxRateDate, method: expense.fxMethod });
+    } else {
+      setAmountStr("");
+      setCurrency(lastExpense?.originalCurrency ?? trip.baseCurrency);
+      setTitle("");
+      setCategory(lastExpense?.category ?? "food");
+      setDate(todayLocal());
+      setPayer(owner?.id ?? "");
+      setNotes("");
+      setRateOverride("");
+      setCharged("");
+      setMode("equal");
+      setEqualIds(ids);
+      setExact({});
+      setPercent({});
+      setShares(Object.fromEntries(ids.map((id) => [id, 1])));
+      setShowSplit(false);
+    }
+  }, [open, expense]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Look up the day's rate for foreign currencies (cached on the device for offline use).
+  useEffect(() => {
+    if (!open || currency === trip.baseCurrency) { setFx(null); return; }
+    if (expense && expense.originalCurrency === currency && expense.localDate === date && expense.fxMethod !== "provisional") return;
+    let cancelled = false;
+    setFxLoading(true);
+    void ensureRate(currency, trip.baseCurrency, date).then((r) => {
+      if (!cancelled) { setFx(r); setFxLoading(false); }
+    });
+    return () => { cancelled = true; };
+  }, [open, currency, date, trip.baseCurrency]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const exp = exponentOf(currency);
+  const original = parseAmount(amountStr || "0", currency) ?? 0n;
+  const foreign = currency !== trip.baseCurrency;
+
+  const rate: { value: string; method: FxMethod; date: string | null } | null = useMemo(() => {
+    if (!foreign) return { value: "1", method: "same", date: null };
+    const chargedMinor = charged ? parseAmount(charged, trip.baseCurrency) : null;
+    if (chargedMinor && original > 0n) {
+      try { return { value: rateFromAmounts(original, currency, chargedMinor, trip.baseCurrency), method: "manual", date }; } catch { /* fall through */ }
+    }
+    if (rateOverride) {
+      try { return { value: normaliseRate(rateOverride), method: "manual", date }; } catch { return null; }
+    }
+    return fx ? { value: fx.rate, method: fx.method, date: fx.rateDate } : null;
+  }, [foreign, charged, original, currency, trip.baseCurrency, rateOverride, fx, date]);
+
+  const spec: SplitSpec = useMemo(() => {
+    if (mode === "equal") return { type: "equal", members: equalIds };
+    if (mode === "exact") return { type: "exact", amounts: Object.fromEntries(Object.entries(exact).map(([k, v]) => [k, (parseAmount(v || "0", currency) ?? 0n).toString()]).filter(([, v]) => v !== "0")) };
+    if (mode === "percent") return { type: "percent", bps: Object.fromEntries(Object.entries(percent).map(([k, v]) => [k, Math.round((Number(v) || 0) * 100)]).filter(([, v]) => v !== 0)) };
+    return { type: "shares", shares: Object.fromEntries(Object.entries(shares).filter(([, v]) => v > 0)) };
+  }, [mode, equalIds, exact, percent, shares, currency]);
+
+  const splitProblem = original > 0n ? validateSplit(spec, original) : null;
+  const preview = useMemo(() => {
+    if (!rate || original <= 0n || splitProblem || !payer) return null;
+    try {
+      return computeExpense({ originalAmount: original.toString(), originalCurrency: currency, baseCurrency: trip.baseCurrency, fxRate: rate.value, payerMemberId: payer, split: spec });
+    } catch { return null; }
+  }, [rate, original, splitProblem, payer, currency, trip.baseCurrency, spec]);
+
+  const canSave = original > 0n && !!rate && !splitProblem && !!payer && !!preview;
+
+  async function save(addAnother: boolean) {
+    if (!canSave || !rate) return;
+    await saveExpense({
+      id: expense?.id,
+      tripId: trip.id,
+      title: title.trim() || categoryOf(category).label,
+      category,
+      localDate: date,
+      originalAmount: original.toString(),
+      originalCurrency: currency,
+      fxRate: rate.value,
+      fxRateDate: rate.date,
+      fxMethod: rate.method,
+      payerMemberId: payer,
+      split: spec,
+      notes: notes.trim() || null,
+    });
+    haptic(15);
+    toast(navigator.onLine ? "Saved" : "Saved on this device. It will sync when you're back online.");
+    if (addAnother && !expense) {
+      setAmountStr(""); setTitle(""); setNotes(""); setCharged(""); setRateOverride("");
+    } else {
+      onClose();
+    }
+  }
+
+  // Keypad (on-screen and physical keyboard).
+  function press(k: string) {
+    haptic(5);
+    setAmountStr((s) => {
+      if (k === "back") return s.slice(0, -1);
+      if (k === ".") return exp === 0 || s.includes(".") ? s : (s || "0") + ".";
+      const [, dec] = s.split(".");
+      if (dec !== undefined && dec.length >= exp) return s;
+      if (s === "0") return k;
+      if (s.replace(".", "").length >= 13) return s;
+      return s + k;
+    });
+  }
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
+      if (/^\d$/.test(e.key)) press(e.key);
+      else if (e.key === "." || e.key === ",") press(".");
+      else if (e.key === "Backspace") press("back");
+      else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void save(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }); // re-bind each render so save() sees current state
+
+  const history = useLiveQuery(async () => (expense ? getDb().history.where("entityId").equals(expense.id).sortBy("version") : []), [expense?.id]);
+  const nameOf = (id: string) => members.find((m) => m.id === id)?.displayName ?? "Someone";
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={expense ? "Edit expense" : "Add expense"}
+      footer={
+        <button
+          className="btn btn-primary w-full"
+          disabled={!canSave}
+          onPointerDown={() => { held.current = false; holdTimer.current = setTimeout(() => { held.current = true; void save(true); }, 550); }}
+          onPointerUp={() => { if (holdTimer.current) clearTimeout(holdTimer.current); }}
+          onPointerLeave={() => { if (holdTimer.current) clearTimeout(holdTimer.current); }}
+          onClick={() => { if (!held.current) void save(false); held.current = false; }}
+        >
+          {expense ? "Save changes" : "Save expense"}
+        </button>
+      }
+    >
+      {/* amount */}
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <button type="button" className="chip text-[15px] font-bold" onClick={() => setShowCurrency((v) => !v)} aria-expanded={showCurrency}>
+          {currency}
+        </button>
+        <p className="display num min-w-0 flex-1 truncate text-right text-[44px] font-extrabold leading-none" aria-live="polite">
+          {amountStr || <span className="text-muted">0</span>}
+        </p>
+      </div>
+      {showCurrency ? <CurrencyPicker value={currency} base={trip.baseCurrency} onPick={(c) => { setCurrency(c); setShowCurrency(false); }} /> : null}
+
+      {foreign ? (
+        <div className="mb-3 rounded-xl bg-sunken p-3 text-[13px]">
+          {fxLoading && !rate ? (
+            <p className="text-muted">Looking up today&apos;s rate…</p>
+          ) : rate ? (
+            <p>
+              1 {currency} = <span className="num font-semibold">{rate.value}</span> {trip.baseCurrency}
+              {preview ? <> · <Money minor={preview.baseAmount} currency={trip.baseCurrency} className="font-semibold" /></> : null}
+              <span className="block text-muted">
+                {rate.method === "daily" ? `Daily reference rate${rate.date ? ` for ${rate.date}` : ""}` :
+                 rate.method === "provisional" ? "Offline: using your last saved rate. Check it when you're back online." :
+                 "Your rate"}
+              </span>
+            </p>
+          ) : (
+            <p className="text-owe">No saved rate for {currency} on this device. Enter the rate or what your card charged.</p>
+          )}
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <input className="field" inputMode="decimal" placeholder="Rate" value={rateOverride} onChange={(e) => setRateOverride(e.target.value.replace(/[^\d.]/g, ""))} aria-label="Exchange rate" />
+            <input className="field" inputMode="decimal" placeholder={`Charged in ${trip.baseCurrency}`} value={charged} onChange={(e) => setCharged(e.target.value.replace(/[^\d.,]/g, ""))} aria-label={`Amount charged in ${trip.baseCurrency}`} />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="keypad mb-4">
+        {["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"].map((k) => (
+          <button key={k} type="button" className="key" onClick={() => press(k)} aria-label={k === "back" ? "Delete digit" : k} disabled={k === "." && exp === 0}>
+            {k === "back" ? <Delete size={22} className="mx-auto" /> : k}
+          </button>
+        ))}
+      </div>
+
+      <input className="field mb-3" placeholder={`What was it? (${categoryOf(category).label})`} value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} aria-label="Description" />
+
+      <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
+        {CATEGORIES.map((c) => (
+          <button key={c.id} type="button" className="chip" aria-pressed={category === c.id} onClick={() => setCategory(c.id)}>
+            <c.Icon size={15} /> {c.label}
+          </button>
+        ))}
+      </div>
+
+      <p className="label">Paid by</p>
+      <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
+        {members.map((m) => (
+          <button key={m.id} type="button" className="chip" aria-pressed={payer === m.id} onClick={() => setPayer(m.id)}>
+            <Avatar name={m.displayName} id={m.id} size={22} /> {m.isOwner ? "You" : m.displayName}
+          </button>
+        ))}
+      </div>
+
+      <button type="button" className="mb-2 flex w-full items-center justify-between rounded-xl border border-line px-3 py-2.5 text-left" onClick={() => setShowSplit((v) => !v)} aria-expanded={showSplit}>
+        <span>
+          <span className="block text-[13px] text-muted">Split</span>
+          <span className="font-semibold">{splitLabel(mode, spec)}</span>
+        </span>
+        <span className="text-[13px] text-brand">{showSplit ? "Done" : "Change"}</span>
+      </button>
+
+      {showSplit ? (
+        <div className="mb-3 space-y-3 rounded-xl border border-line p-3">
+          <Segmented<SplitMode> label="Split type" value={mode} onChange={setMode} options={[{ value: "equal", label: "Equal" }, { value: "exact", label: "Exact" }, { value: "percent", label: "%" }, { value: "shares", label: "Shares" }]} />
+          <ul className="space-y-2">
+            {members.map((m) => {
+              const share = preview?.shares[m.id];
+              return (
+                <li key={m.id} className="flex items-center gap-3">
+                  <Avatar name={m.displayName} id={m.id} size={30} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px]">{m.isOwner ? "You" : m.displayName}</span>
+                    {share ? <Money minor={share} currency={trip.baseCurrency} className="text-[12px] text-muted" /> : null}
+                  </span>
+                  {mode === "equal" ? (
+                    <input type="checkbox" className="size-5 accent-[var(--brand)]" checked={equalIds.includes(m.id)} onChange={(e) => setEqualIds((ids) => (e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id)))} aria-label={`Include ${m.displayName}`} />
+                  ) : mode === "exact" ? (
+                    <input className="field w-28 text-right" inputMode="decimal" placeholder="0" value={exact[m.id] ?? ""} onChange={(e) => setExact((x) => ({ ...x, [m.id]: e.target.value.replace(/[^\d.]/g, "") }))} aria-label={`${m.displayName} amount`} />
+                  ) : mode === "percent" ? (
+                    <input className="field w-24 text-right" inputMode="decimal" placeholder="0" value={percent[m.id] ?? ""} onChange={(e) => setPercent((x) => ({ ...x, [m.id]: e.target.value.replace(/[^\d.]/g, "") }))} aria-label={`${m.displayName} percent`} />
+                  ) : (
+                    <span className="flex items-center gap-1">
+                      <button type="button" className="grid size-8 place-items-center rounded-lg bg-sunken" onClick={() => setShares((x) => ({ ...x, [m.id]: Math.max(0, (x[m.id] ?? 0) - 1) }))} aria-label={`Fewer shares for ${m.displayName}`}><Minus size={15} /></button>
+                      <span className="num w-6 text-center font-semibold">{shares[m.id] ?? 0}</span>
+                      <button type="button" className="grid size-8 place-items-center rounded-lg bg-sunken" onClick={() => setShares((x) => ({ ...x, [m.id]: Math.min(1000, (x[m.id] ?? 0) + 1) }))} aria-label={`More shares for ${m.displayName}`}><Plus size={15} /></button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <RemainingBar mode={mode} spec={spec} original={original} currency={currency} />
+        </div>
+      ) : null}
+      {splitProblem && original > 0n && !showSplit ? <p className="mb-3 text-[13px] text-owe">{splitProblem}</p> : null}
+
+      <div className="mb-3 grid grid-cols-2 gap-3">
+        <div>
+          <label className="label" htmlFor="exp-date">Date</label>
+          <input id="exp-date" className="field" type="date" value={date} onChange={(e) => setDate(e.target.value || todayLocal())} />
+        </div>
+        <div>
+          <label className="label" htmlFor="exp-notes">Note</label>
+          <input id="exp-notes" className="field" value={notes} maxLength={500} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
+        </div>
+      </div>
+
+      {!expense ? <p className="text-[12px] text-muted">Tip: press and hold Save to add another straight away.</p> : null}
+
+      {expense ? (
+        <>
+          {history && history.length > 1 ? (
+            <div className="mt-4">
+              <p className="label">History</p>
+              <ul className="space-y-1 text-[13px]">
+                {history.map((h) => (
+                  <li key={h.id} className="flex justify-between gap-3 text-muted">
+                    <span>Version {h.version}{h.deleted ? " · deleted" : ""} · {String(h.snapshot.title ?? "")}</span>
+                    <span className="num">{formatMoney(BigInt(String(h.snapshot.original_amount ?? 0)), String(h.snapshot.original_currency ?? trip.baseCurrency))}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <p className="mt-3 text-[12px] text-muted">Paid by {nameOf(expense.payerMemberId)} · saved {new Date(expense.updatedAt).toLocaleString("en-IN")}</p>
+          <button
+            type="button"
+            className="btn btn-danger mt-4 w-full"
+            onClick={() => {
+              void setExpenseDeleted(expense.id, true);
+              toast(`Deleted ${expense.title}`, { label: "Undo", run: () => void setExpenseDeleted(expense.id, false) });
+              onClose();
+            }}
+          >
+            <Trash2 size={16} /> Delete expense
+          </button>
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+const trimZeros = (v: string) => (v.includes(".") ? v.replace(/0+$/, "").replace(/\.$/, "") : v);
+
+function splitLabel(mode: SplitMode, spec: SplitSpec): string {
+  const n = spec.type === "equal" ? spec.members.length :
+    spec.type === "exact" ? Object.keys(spec.amounts).length :
+    spec.type === "percent" ? Object.keys(spec.bps).length : Object.keys(spec.shares).length;
+  const people = `${n} ${n === 1 ? "person" : "people"}`;
+  return mode === "equal" ? `Equally · ${people}` : mode === "exact" ? `Exact amounts · ${people}` : mode === "percent" ? `By percentage · ${people}` : `By shares · ${people}`;
+}
+
+function RemainingBar({ mode, spec, original, currency }: { mode: SplitMode; spec: SplitSpec; original: bigint; currency: string }) {
+  if (mode === "exact" && spec.type === "exact") {
+    const assigned = Object.values(spec.amounts).reduce((s, v) => s + BigInt(v), 0n);
+    const left = original - assigned;
+    const pct = original > 0n ? Math.min(100, Number((assigned * 100n) / (original || 1n))) : 0;
+    return <Bar pct={pct} over={left < 0n} text={left === 0n ? "All assigned" : left > 0n ? `${formatMoney(left, currency)} left to assign` : `${formatMoney(-left, currency)} over`} />;
+  }
+  if (mode === "percent" && spec.type === "percent") {
+    const total = Object.values(spec.bps).reduce((s, v) => s + v, 0);
+    const left = 10000 - total;
+    return <Bar pct={Math.min(100, total / 100)} over={left < 0} text={left === 0 ? "Adds up to 100%" : left > 0 ? `${(left / 100).toFixed(2)}% left` : `${(-left / 100).toFixed(2)}% over`} />;
+  }
+  return null;
+}
+
+function Bar({ pct, over, text }: { pct: number; over: boolean; text: string }) {
+  return (
+    <div>
+      <div className="h-2 overflow-hidden rounded-full bg-sunken">
+        <div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${pct}%`, background: over ? "var(--danger)" : "var(--brand)" }} />
+      </div>
+      <p className={`mt-1 text-[13px] ${over ? "text-danger" : "text-muted"}`}>{text}</p>
+    </div>
+  );
+}
+
+function CurrencyPicker({ value, base, onPick }: { value: string; base: string; onPick: (c: string) => void }) {
+  const [q, setQ] = useState("");
+  const list = COMMON_CURRENCIES.filter((c) => !q || c.code.includes(q.toUpperCase()) || c.name.toLowerCase().includes(q.toLowerCase()));
+  const custom = q.length === 3 && isCurrencyCode(q.toUpperCase()) && !list.some((c) => c.code === q.toUpperCase());
+  return (
+    <div className="mb-3 rounded-xl border border-line p-2">
+      <input className="field mb-2" placeholder="Search currency" value={q} onChange={(e) => setQ(e.target.value)} autoFocus aria-label="Search currency" />
+      <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
+        <button type="button" className="chip" aria-pressed={value === base} onClick={() => onPick(base)}>{base} · trip</button>
+        {list.filter((c) => c.code !== base).map((c) => (
+          <button key={c.code} type="button" className="chip" aria-pressed={value === c.code} onClick={() => onPick(c.code)} title={c.name}>{c.code}</button>
+        ))}
+        {custom ? <button type="button" className="chip" onClick={() => onPick(q.toUpperCase())}>Use {q.toUpperCase()}</button> : null}
+      </div>
+    </div>
+  );
+}

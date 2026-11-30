@@ -1,0 +1,28 @@
+# NomadLedger
+
+Trip expenses that work with no signal. You log what's spent, the app splits it, and friends settle up by UPI from a shared link.
+
+- Works offline: every change saves on your phone first and syncs when the connection returns
+- Equal, exact, percentage and share splits, in any currency, with daily exchange rates
+- Fewest-payments settle-up, UPI links and QR codes, WhatsApp payment requests
+- A double-entry ledger in the database that refuses anything that doesn't add up to zero
+
+**To deploy, follow [SETUP_GUIDE.md](SETUP_GUIDE.md).** No terminal needed.
+
+## What's where
+
+| Path | What it is |
+| --- | --- |
+| `database/migrations/` | SQL to paste into Supabase, in number order |
+| `src/lib/money`, `src/lib/ledger` | Money maths and splitting (pure, tested) |
+| `src/lib/sync` | Outbox rules, sync engine, shared contract |
+| `src/lib/local` | The on-device database and every write the app makes |
+| `src/app/api/sync` | The server end of sync |
+| `src/app/g/[token]` | The view-only page friends see |
+| `src/components` | Screens |
+| `public/sw.js` | Service worker that makes the app open offline |
+| `docs/` | Decisions and backup copies of hidden files |
+
+## Checks
+
+GitHub runs these on every change (see the Actions tab): money and ledger tests, a type check, and a production build.
