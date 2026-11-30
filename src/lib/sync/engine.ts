@@ -2,7 +2,7 @@
 import { getDb, getMeta, setMeta } from "../local/db";
 import { putServerRow } from "../local/repo";
 import { historyFromRow, localFromRow } from "../local/rows";
-import type { LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "../local/types";
+import type { LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "../local/types";
 import { getBrowserSupabase } from "../supabase/client";
 import { afterApplied, backoffDelay, isTransientError } from "./outbox";
 import type { PullResponse, PushResponse } from "./schema";
@@ -71,7 +71,7 @@ class SyncEngine {
     try {
       const supabase = getBrowserSupabase();
       const channel = supabase.channel("nl-changes");
-      for (const table of ["trips", "members", "expenses", "settlements"]) {
+      for (const table of ["trips", "members", "expenses", "settlements", "payment_claims"]) {
         channel.on("postgres_changes", { event: "*", schema: "public", table }, () => this.requestSync(800));
       }
       channel.subscribe();
@@ -182,7 +182,7 @@ class SyncEngine {
       const { results, halted } = (await res.json()) as PushResponse;
       const byOp = new Map(results.map((r) => [r.opId, r]));
 
-      await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements], async () => {
+      await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements, db.claims], async () => {
         for (const sent of batch) {
           const r = byOp.get(sent.opId);
           if (!r) continue; // not reached (batch halted): stays pending, untouched
@@ -224,6 +224,7 @@ class SyncEngine {
     if (entity === "trip") await db.trips.update(id, { version });
     else if (entity === "member") await db.members.update(id, { version });
     else if (entity === "expense") await db.expenses.update(id, { version });
+    else if (entity === "claim") await db.claims.update(id, { version });
     else await db.settlements.update(id, { version });
   }
 
@@ -239,7 +240,7 @@ class SyncEngine {
       }
       const body = (await res.json()) as PullResponse;
 
-      await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.history, db.outbox, db.meta], async () => {
+      await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.history, db.outbox, db.meta], async () => {
         // Never overwrite something this device hasn't finished sending.
         const pending = new Set((await db.outbox.toCollection().primaryKeys()) as string[]);
         const keep = (entity: string, row: Record<string, unknown>) => !pending.has(`${entity}:${String(row.id)}`);
@@ -247,6 +248,7 @@ class SyncEngine {
         await db.members.bulkPut(body.members.filter((r) => keep("member", r)).map((r) => localFromRow("member", r) as LocalMember));
         await db.expenses.bulkPut(body.expenses.filter((r) => keep("expense", r)).map((r) => localFromRow("expense", r) as LocalExpense));
         await db.settlements.bulkPut(body.settlements.filter((r) => keep("settlement", r)).map((r) => localFromRow("settlement", r) as LocalSettlement));
+        await db.claims.bulkPut((body.claims ?? []).filter((r) => keep("claim", r)).map((r) => localFromRow("claim", r) as LocalClaim));
         await db.history.bulkPut(body.history.map(historyFromRow));
         await db.meta.put({ key: "cursor", value: body.cursor });
       });

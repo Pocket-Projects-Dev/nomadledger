@@ -1,23 +1,30 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Download, Upload } from "lucide-react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
-import { clearLocalData, getDb } from "@/lib/local/db";
-import { getProfile, saveMember, saveProfile } from "@/lib/local/repo";
+import { clearLocalData, getDb, getMeta } from "@/lib/local/db";
+import { exportBackup, getProfile, restoreBackup, saveMember, saveProfile } from "@/lib/local/repo";
+import { backupSummary, parseBackup } from "@/lib/local/backup";
+import { saveTextFile } from "@/lib/share/device";
 import { syncEngine } from "@/lib/sync/engine";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { isValidUpiId } from "@/lib/upi";
-import { Sheet, toast } from "./ui";
+import { Sheet, toast, useSubmit } from "./ui";
 
 export function SettingsSheet({ open, onClose, email, onSignedOut }: { open: boolean; onClose: () => void; email: string; onSignedOut: () => void }) {
   const [name, setName] = useState("");
   const [upi, setUpi] = useState("");
   const [home, setHome] = useState("INR");
   const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [lastBackup, setLastBackup] = useState<string | null>(null);
+  const [busy, submit] = useSubmit();
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     void getProfile().then((p) => { setName(p.displayName); setUpi(p.upiId ?? ""); setHome(p.homeCurrency); });
     void navigator.storage?.persisted?.().then(setPersisted).catch(() => setPersisted(null));
+    void getMeta<string>("lastBackupAt").then((v) => setLastBackup(v ?? null));
   }, [open]);
 
   const upiOk = !upi.trim() || isValidUpiId(upi);
@@ -35,6 +42,23 @@ export function SettingsSheet({ open, onClose, email, onSignedOut }: { open: boo
     toast("Saved");
     onClose();
   }
+
+  // Synchronous up to the share call: phones only open the share sheet straight from a tap.
+  function downloadBackup() {
+    void exportBackup().then((b) => {
+      setLastBackup(b.exportedAt);
+      return saveTextFile(`nomadledger-backup-${b.exportedAt.slice(0, 10)}.json`, JSON.stringify(b, null, 1), "application/json");
+    }).then(() => toast("Backup ready. Keep it somewhere other than this phone, like Drive or email."));
+  }
+
+  const restore = (file: File) => submit(async () => {
+    const parsed = parseBackup(await file.text());
+    if (!parsed.ok) { toast(parsed.error); return; }
+    if (!window.confirm(`Restore ${backupSummary(parsed.backup)}?\n\nIt's put back on this phone and sent to the server again. Anything changed since the backup comes to you for review instead of being overwritten.`)) return;
+    const n = await restoreBackup(parsed.backup);
+    toast(`Restored ${n} items. Syncing now.`);
+    onClose();
+  });
 
   async function signOut() {
     const pending = await getDb().outbox.count();
@@ -71,7 +95,19 @@ export function SettingsSheet({ open, onClose, email, onSignedOut }: { open: boo
            "Storage protection status unknown on this browser."}
         </p>
       </div>
-      <button className="btn btn-danger mt-4 w-full" onClick={() => void signOut()}>Sign out</button>
+      <div className="mt-6">
+        <p className="label">Backup</p>
+        <p className="mb-2 text-[13px] text-muted">
+          A file with all your trips, for you to keep. {lastBackup ? `Last one: ${new Date(lastBackup).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}.` : "You haven't made one yet."}
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn btn-quiet" onClick={downloadBackup}><Download size={16} /> Download</button>
+          <button className="btn btn-quiet" disabled={busy} onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore</button>
+        </div>
+        <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" aria-label="Backup file to restore"
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void restore(f); }} />
+      </div>
+      <button className="btn btn-danger mt-6 w-full" onClick={() => void signOut()}>Sign out</button>
     </Sheet>
   );
 }

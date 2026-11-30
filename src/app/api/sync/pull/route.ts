@@ -6,7 +6,8 @@ import type { PullResponse } from "@/lib/sync/schema";
 export const dynamic = "force-dynamic";
 
 const LIMIT = 500;
-const TABLES = ["trips", "members", "expenses", "settlements", "entity_history"] as const;
+const TABLES = ["trips", "members", "expenses", "settlements", "entity_history", "payment_claims"] as const;
+const OPTIONAL = new Set(["payment_claims"]); // added by migration 005: an older database simply has none
 
 export async function GET(req: NextRequest) {
   const supabase = await getServerSupabase();
@@ -19,6 +20,10 @@ export async function GET(req: NextRequest) {
   const results = await Promise.all(
     TABLES.map((t) => supabase.from(t).select("*").gt("server_seq", since).order("server_seq", { ascending: true }).limit(LIMIT)),
   );
+  results.forEach((r, i) => {
+    const missing = r.error && (r.error.code === "42P01" || r.error.code === "PGRST205" || /does not exist|schema cache/i.test(r.error.message));
+    if (missing && OPTIONAL.has(TABLES[i])) Object.assign(r, { error: null, data: [] });
+  });
   const failed = results.find((r) => r.error);
   if (failed?.error) {
     const v = classifyDbError(failed.error);
@@ -44,6 +49,7 @@ export async function GET(req: NextRequest) {
     expenses: rows[2],
     settlements: rows[3],
     history: rows[4],
+    claims: rows[5],
     cursor,
     more: limited.length > 0,
   };

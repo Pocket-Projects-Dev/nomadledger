@@ -21,3 +21,7 @@
 | 2026-11-30 | Rate refreshes only on a tap, never automatically | Balances never change underneath you |
 | 2026-11-30 | Friends confirming payments deferred | Needs friend accounts and makes friends a second writer; do it after the first real trip |
 | 2026-11-30 | Updates delivered as a full project zip, committed from vscode.dev | Source Control shows exactly what changed and can delete files; no terminal |
+| 2026-11-30 | Friends' "I've paid" are claims the owner confirms, inserted only by the server after validation | Closes the settle-up loop without friend accounts and without friends ever writing money |
+| 2026-11-30 | Keep-alive via a scheduled GitHub Action calling /api/ping | Free, no new service; stops the free database pausing mid-trip |
+| 2026-11-30 | Backups are a JSON file the owner keeps; restore re-sends everything and lets the server reconcile | Protects against losing both the phone and the free-tier database, with no silent overwrites |
+| 2026-11-30 | Shared kitty, multiple payers / itemised splits and receipt photos deferred to their own release | They change the split model or add file storage; each deserves its own tested release |

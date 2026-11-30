@@ -2,19 +2,19 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, BellRing, Share2, Trash2 } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
-import { saveSettlement, setSettlementDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
+import { acceptClaim, declineClaim, reopenClaim, saveSettlement, setSettlementDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
 import { groupSummaryText, guestLink, reminderText, upiNote } from "@/lib/share/messages";
 import { shareText, whatsappUrl } from "@/lib/share/device";
 import type { TripSummary } from "@/lib/ledger/summary";
-import type { LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
+import type { LocalClaim, LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
 import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
 import { Avatar, Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 
 type Pending = { from: string; to: string; amount: bigint };
 
-export function BalancesPanel({ trip, members, allMembers, settlements, summary }: {
-  trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; settlements: LocalSettlement[]; summary: TripSummary;
+export function BalancesPanel({ trip, members, allMembers, settlements, claims, summary }: {
+  trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; settlements: LocalSettlement[]; claims: LocalClaim[]; summary: TripSummary;
 }) {
   const [settle, setSettle] = useState<Pending | null>(null);
   const member = (id: string) => allMembers.find((m) => m.id === id);
@@ -53,6 +53,35 @@ export function BalancesPanel({ trip, members, allMembers, settlements, summary 
 
   return (
     <div className="space-y-6">
+      {claims.length > 0 ? (
+        <section aria-label="Payments to confirm">
+          <h2 className="display mb-1 text-[18px] font-bold">Did this arrive?</h2>
+          <p className="mb-2 text-[13px] text-muted">Friends marked these as paid from their page. Check your UPI app or bank, then confirm.</p>
+          <ul className="space-y-2">
+            {claims.map((c) => (
+              <li key={c.id} className="card border-[var(--accent)] p-3">
+                <p className="text-[15px]">
+                  <span className="font-semibold">{plainName(c.fromMemberId)}</span> says they paid {member(c.toMemberId)?.isOwner ? "you" : plainName(c.toMemberId)}{" "}
+                  <Money minor={c.amount} currency={trip.baseCurrency} className="font-semibold" />
+                </p>
+                <p className="text-[12px] text-muted">
+                  {methodLabel(c.method)} · {new Date(c.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                  {c.note ? ` · ${c.note}` : ""}
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button className="btn btn-primary min-h-[38px] text-[14px]" onClick={() => {
+                    void acceptClaim(c.id).then(() => { haptic(20); toast("Payment confirmed", { label: "Undo", run: () => void reopenClaim(c.id) }); });
+                  }}>It arrived</button>
+                  <button className="btn btn-quiet min-h-[38px] text-[14px]" onClick={() => {
+                    void declineClaim(c.id).then(() => toast("Marked as not received", { label: "Undo", run: () => void reopenClaim(c.id) }));
+                  }}>Not received</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section>
         <div className="mb-2 flex items-center justify-between">
           <h2 className="display text-[18px] font-bold">Who pays whom</h2>

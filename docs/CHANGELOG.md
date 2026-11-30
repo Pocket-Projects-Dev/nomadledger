@@ -1,5 +1,20 @@
 # Changelog
 
+## v3 · 30 Nov 2026
+
+**Run first:** `database/migrations/005_payment_claims.sql` in Supabase, then `database/health/health_check.sql` (expect no FAIL; it now looks for version 5).
+**One-time setting:** GitHub repo → Settings → Secrets and variables → Actions → **Variables** → New repository variable `APP_URL` = your app's address (for example `https://nomadledger.in`, no trailing slash). Then Actions → "Keep Supabase awake" → **Run workflow** once to check it goes green.
+**Files to delete by hand:** none.
+
+### New
+- **"I've paid" from a friend's page.** Under what they owe, friends can mark a payment as made (amount and how). It never changes balances by itself: it shows up in the app as "Did this arrive?" with **It arrived** (records the payment) or **Not received**, both with Undo. The trip list and Balances tab show how many are waiting. Claims must match a real debt, can't exceed it, and are rate-limited, so a leaked link can't flood you.
+- **Keep Supabase awake.** A free GitHub Action pings the app every two days, so the free database never pauses mid-trip. Needs the `APP_URL` variable above.
+- **Backup and restore.** Settings → Backup → **Download** saves every trip as one file to keep in Drive or email. **Restore** puts it back on the phone and sends it to the server again; anything changed since comes to you for review, never silently overwritten. Damaged or wrong files are refused before anything changes.
+- Health check: covers the new claims table and flags a confirmed claim whose payment is missing.
+
+### Fixes
+- Messages no longer cover a sheet's buttons while it's open.
+
 ## v2 · 30 Nov 2026
 
 **Run first:** `database/migrations/004_budgets_fx_cost_sync_order.sql` in Supabase, then `database/health/health_check.sql` (expect no FAIL).

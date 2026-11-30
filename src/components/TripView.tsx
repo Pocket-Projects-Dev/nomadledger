@@ -27,14 +27,15 @@ const isTyping = (t: EventTarget | null) => {
 export function TripView({ tripId }: { tripId: string }) {
   const data = useLiveQuery(async () => {
     const db = getDb();
-    const [trip, members, expenses, settlements, pendingKeys] = await Promise.all([
+    const [trip, members, expenses, settlements, pendingKeys, claims] = await Promise.all([
       db.trips.get(tripId),
       db.members.where("tripId").equals(tripId).toArray(),
       db.expenses.where("tripId").equals(tripId).toArray(),
       db.settlements.where("tripId").equals(tripId).toArray(),
       db.outbox.where("tripId").equals(tripId).primaryKeys(),
+      db.claims.where("tripId").equals(tripId).toArray(),
     ]);
-    return { trip, members, expenses, settlements, pending: new Set(pendingKeys as string[]) };
+    return { trip, members, expenses, settlements, claims, pending: new Set(pendingKeys as string[]) };
   }, [tripId]);
 
   const online = useOnline();
@@ -97,6 +98,7 @@ export function TripView({ tripId }: { tripId: string }) {
     return m?.isOwner ? "You" : m?.displayName ?? "Someone";
   };
   const provisional = live.filter((e) => e.fxMethod === "provisional").length;
+  const toConfirm = data.claims.filter((c) => c.status === "pending");
 
   const q = query.trim().toLowerCase();
   const shown = live.filter((e) =>
@@ -147,7 +149,7 @@ export function TripView({ tripId }: { tripId: string }) {
           onChange={setTab}
           options={[
             { value: "expenses", label: "Expenses" },
-            { value: "balances", label: "Balances" },
+            { value: "balances", label: toConfirm.length ? `Balances ${toConfirm.length}` : "Balances" },
             { value: "insights", label: "Insights" },
             { value: "people", label: `People ${members.length}` },
           ]}
@@ -156,6 +158,12 @@ export function TripView({ tripId }: { tripId: string }) {
 
       {tab === "expenses" ? (
         <>
+          {toConfirm.length > 0 ? (
+            <button className="mb-3 flex w-full items-center gap-3 rounded-xl border border-[var(--accent)] bg-card p-3 text-left text-[14px]" onClick={() => setTab("balances")}>
+              <span className="flex-1">{toConfirm.length === 1 ? "A friend says they've paid. Confirm it?" : `${toConfirm.length} friends say they've paid. Confirm them?`}</span>
+              <span className="font-semibold text-brand">Review</span>
+            </button>
+          ) : null}
           {provisional > 0 ? (
             <div className="mb-3 flex items-center gap-3 rounded-xl border border-line bg-card p-3 text-[14px]">
               <p className="flex-1">
@@ -208,7 +216,7 @@ export function TripView({ tripId }: { tripId: string }) {
           )}
         </>
       ) : tab === "balances" ? (
-        <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} summary={s} />
+        <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} claims={toConfirm} summary={s} />
       ) : tab === "insights" ? (
         <InsightsPanel trip={trip} members={data.members} expenses={data.expenses} settlements={data.settlements} summary={s} onEditTrip={() => setEditTrip(true)} />
       ) : (

@@ -68,6 +68,22 @@ export type LocalSettlement = {
   updatedAt: string;
 };
 
+/** A friend's "I've paid" from their page. Never money until you confirm it. */
+export type LocalClaim = {
+  id: string;
+  tripId: string;
+  fromMemberId: string;
+  toMemberId: string;
+  amount: string;
+  method: "upi" | "cash" | "bank" | "other";
+  note: string | null;
+  status: "pending" | "accepted" | "declined";
+  settlementId: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type LocalHistory = {
   id: number;
   tripId: string;
@@ -81,7 +97,7 @@ export type LocalHistory = {
 
 export type LocalConflict = {
   entityKey: string;
-  entity: "trip" | "member" | "expense" | "settlement";
+  entity: "trip" | "member" | "expense" | "settlement" | "claim";
   entityId: string;
   tripId: string;
   serverVersion: number;

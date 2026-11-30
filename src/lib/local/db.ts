@@ -3,6 +3,7 @@ import Dexie, { type Table } from "dexie";
 import type { OutboxRecord } from "../sync/outbox";
 import type {
   FxCacheRow,
+  LocalClaim,
   LocalConflict,
   LocalExpense,
   LocalHistory,
@@ -17,6 +18,7 @@ export class NomadDB extends Dexie {
   members!: Table<LocalMember, string>;
   expenses!: Table<LocalExpense, string>;
   settlements!: Table<LocalSettlement, string>;
+  claims!: Table<LocalClaim, string>;
   history!: Table<LocalHistory, number>;
   outbox!: Table<OutboxRecord, string>;
   conflicts!: Table<LocalConflict, string>;
@@ -36,6 +38,8 @@ export class NomadDB extends Dexie {
       fx: "key, pair, date",
       meta: "key",
     });
+    // v2: friends' "I've paid" claims. Existing data is kept; Dexie only adds the new table.
+    this.version(2).stores({ claims: "id, tripId, status" });
   }
 }
 
@@ -59,9 +63,9 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 /** Wipe everything on this device (used when a different account signs in). */
 export async function clearLocalData(): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.history, db.outbox, db.conflicts, db.meta], async () => {
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.history, db.outbox, db.conflicts, db.meta], async () => {
     await Promise.all([
-      db.trips.clear(), db.members.clear(), db.expenses.clear(), db.settlements.clear(),
+      db.trips.clear(), db.members.clear(), db.expenses.clear(), db.settlements.clear(), db.claims.clear(),
       db.history.clear(), db.outbox.clear(), db.conflicts.clear(), db.meta.clear(),
     ]);
   });

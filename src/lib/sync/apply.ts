@@ -88,6 +88,9 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
           results.push({ opId: op.opId, status: "rejected", error: `The split doesn't work: ${err instanceof Error ? err.message : "invalid"}` });
           continue;
         }
+      } else if (op.entity === "claim") {
+        // Deciding a friend's claim moves no money by itself; the payment it creates is its own op.
+        entries = [];
       } else if (op.entity === "settlement") {
         const s = op.data;
         if (s.fromMemberId === s.toMemberId) {

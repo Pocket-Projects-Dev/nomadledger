@@ -8,11 +8,12 @@
 -- If it stops with "relation ... does not exist", migration 001 hasn't been run.
 
 with
-tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger_entries'),('entity_history'),('sync_ops')),
+tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger_entries'),('entity_history'),('sync_ops'),('payment_claims')),
 
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when to_regclass('public.payment_claims') is not null and to_regprocedure('public.nl_schema_version()') is not null then 5
     when to_regprocedure('public.nl_schema_version()') is not null
          and exists (select 1 from information_schema.columns where table_schema='public' and table_name='trips' and column_name='budget')
          and exists (select 1 from information_schema.columns where table_schema='public' and table_name='expenses' and column_name='fx_ref_rate') then 4
@@ -22,21 +23,23 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 4 then 'PASS' else 'FAIL' end as status,
-         case when v = 4 then 'Database is on version 4 (001–004 all run)'
+         case when v = 5 then 'PASS' else 'FAIL' end as status,
+         case when v = 5 then 'Database is on version 5 (001–005 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
 c_rls as (
   select 'Security: row level security on every table',
-         case when count(*) filter (where not c.relrowsecurity) = 0 and count(*) = 7 then 'PASS' else 'FAIL' end,
-         coalesce('RLS is OFF on: ' || string_agg(t.name, ', ') filter (where not c.relrowsecurity), 'All 7 tables protected')
+         case when count(*) filter (where not c.relrowsecurity) = 0 and count(*) = (select count(*) from tbl) then 'PASS' else 'FAIL' end,
+         coalesce('RLS is OFF on: ' || string_agg(t.name, ', ') filter (where not c.relrowsecurity),
+                  case when count(*) < (select count(*) from tbl) then format('Only %s of %s tables exist: run the missing migrations', count(*), (select count(*) from tbl))
+                       else format('All %s tables protected', count(*)) end)
   from tbl t join pg_class c on c.relname = t.name join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
 ),
 c_policies as (
   select 'Security: owner-only access rules',
-         case when count(*) >= 18 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
-         format('%s rules found (18 expected); %s open to signed-out visitors', count(*),
+         case when count(*) >= 20 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
+         format('%s rules found (20 expected); %s open to signed-out visitors', count(*),
                 count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)))
   from pg_policies where schemaname = 'public' and tablename in (select name from tbl)
 ),
@@ -76,18 +79,21 @@ c_deferred as (
 ),
 c_realtime as (
   select 'Sync: live updates enabled',
-         case when count(*) = 4 then 'PASS' else 'WARN' end,
-         case when count(*) = 4 then 'trips, members, expenses, settlements publish changes'
-              else format('%s of 4 tables publish changes. Sync still works; other devices just update on their 30-second timer.', count(*)) end
+         case when count(*) = 5 then 'PASS' else 'WARN' end,
+         case when count(*) = 5 then 'trips, people, expenses, payments and "I''ve paid" claims publish changes'
+              else format('%s of 5 tables publish changes. Sync still works; other devices just update on their 30-second timer.', count(*)) end
   from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public'
-    and tablename in ('trips','members','expenses','settlements')
+    and tablename in ('trips','members','expenses','settlements','payment_claims')
 ),
 c_seq as (
   select 'Sync: change counter ahead of every row',
          case when greatest(
                 (select coalesce(max(server_seq),0) from public.trips), (select coalesce(max(server_seq),0) from public.members),
                 (select coalesce(max(server_seq),0) from public.expenses), (select coalesce(max(server_seq),0) from public.settlements),
-                (select coalesce(max(server_seq),0) from public.entity_history)) <= coalesce(s.last_value, 0)
+                (select coalesce(max(server_seq),0) from public.entity_history),
+                case when to_regclass('public.payment_claims') is null then 0
+                     else coalesce((xpath('/row/m/text()', query_to_xml('select max(server_seq) as m from public.payment_claims', false, true, '')))[1]::text::bigint, 0) end
+              ) <= coalesce(s.last_value, 0)
               then 'PASS' else 'FAIL' end,
          format('Counter at %s', coalesce(s.last_value, 0))
   from pg_sequences s where s.schemaname = 'public' and s.sequencename = 'nl_sync_seq'
@@ -203,6 +209,21 @@ c_history as (
   ) cur
   where not exists (select 1 from public.entity_history h where h.entity_id = cur.id and h.version = cur.version)
 ),
+c_claims as (
+  select 'Claims: every confirmed "I''ve paid" has its payment',
+         case when to_regclass('public.payment_claims') is null then 'INFO' when n = 0 then 'PASS' else 'FAIL' end,
+         case when to_regclass('public.payment_claims') is null then 'Claims arrive with migration 005'
+              when n = 0 then format('%s waiting for you to confirm', pending)
+              else format('%s confirmed claim(s) without a live payment. Open the trip and sync.', n) end
+  from (
+    -- Run through query_to_xml so this check doesn't break on databases without migration 005.
+    select case when to_regclass('public.payment_claims') is null then 0 else
+             coalesce((xpath('/row/n/text()', query_to_xml($q$select count(*) as n from public.payment_claims c where c.status = 'accepted'
+             and not exists (select 1 from public.settlements s where s.id = c.settlement_id and not s.deleted)$q$, false, true, '')))[1]::text::int, 0) end n,
+           case when to_regclass('public.payment_claims') is null then 0 else
+             coalesce((xpath('/row/n/text()', query_to_xml($q$select count(*) as n from public.payment_claims where status = 'pending'$q$, false, true, '')))[1]::text::int, 0) end pending
+  ) x
+),
 c_ops as (
   select 'Sync: retry log size',
          case when count(*) filter (where created_at < now() - interval '180 days') > 50000 then 'WARN' else 'INFO' end,
@@ -228,7 +249,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail

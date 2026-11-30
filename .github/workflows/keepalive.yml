@@ -1,0 +1,25 @@
+name: Keep Supabase awake
+
+# Free Supabase projects pause after about a week without database activity, which would stop
+# sync mid-trip. This pings the app every two days; the app touches the database.
+# One-time setup: GitHub repo → Settings → Secrets and variables → Actions → Variables →
+# New repository variable: APP_URL = https://your-domain (no trailing slash).
+
+on:
+  schedule:
+    - cron: "17 3 */2 * *" # 08:47 IST every other day
+  workflow_dispatch: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the app
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::error::Set the APP_URL repository variable (Settings → Secrets and variables → Actions → Variables)."
+            exit 1
+          fi
+          curl --fail --silent --show-error --retry 3 --retry-delay 20 --max-time 30 "$APP_URL/api/ping"

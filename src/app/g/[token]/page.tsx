@@ -13,9 +13,9 @@ export const metadata: Metadata = { title: "Trip balances · NomadLedger", robot
 
 const UUID = /^[0-9a-f-]{36}$/i;
 
-export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string }> }) {
+export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; claimed?: string; claim_error?: string }> }) {
   const { token } = await params;
-  const { p } = await searchParams;
+  const { p, claimed, claim_error: claimError } = await searchParams;
   if (!UUID.test(token)) return <Message title="Link not found" body="Check the link, or ask the trip owner for a new one." />;
 
   const admin = getAdminSupabase();
@@ -25,11 +25,14 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   if (tripErr) return <Message title="Can't load this trip right now" body="The server is having a moment. Try again in a minute." />;
   if (!tripRow) return <Message title="This link isn't active" body="It may have been turned off, or the trip hasn't synced yet. Ask the owner for a new link." />;
 
-  const [{ data: m }, { data: e }, { data: s }] = await Promise.all([
+  const [{ data: m }, { data: e }, { data: s }, { data: c }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
     admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
+    // Pending "I've paid" claims (none before migration 005: an error here just means no claims).
+    admin.from("payment_claims").select("from_member_id, to_member_id, amount").eq("trip_id", tripRow.id).eq("status", "pending"),
   ]);
+  const pendingClaims = (c ?? []) as Array<{ from_member_id: string; to_member_id: string; amount: number | string }>;
   const trip = tripFromRow(tripRow);
   const allMembers = (m ?? []).map(memberFromRow);
   const members = allMembers.filter((x) => !x.deleted);
@@ -79,6 +82,13 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
         </div>
       </section>
 
+      {claimed ? (
+        <p className="mb-5 rounded-xl border border-line bg-card p-3 text-[14px]" role="status">Thanks! Your payment is waiting to be confirmed. Balances update once it is.</p>
+      ) : null}
+      {claimError ? (
+        <p className="mb-5 rounded-xl border border-line bg-card p-3 text-[14px] text-owe" role="alert">{claimError}</p>
+      ) : null}
+
       {!me ? (
         <section className="mb-6">
           <p className="mb-2 text-[15px] font-semibold">Who are you? See just your share:</p>
@@ -103,6 +113,14 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
                   {me ? (youPay ? <>Pay <strong>{name(t.to)}</strong></> : <><strong>{name(t.from)}</strong> pays you</>) : <><strong>{name(t.from)}</strong> pays <strong>{name(t.to)}</strong></>}
                 </p>
                 <p className="display num text-[26px] font-extrabold">{money(t.amount)}</p>
+                {youPay ? (() => {
+                  const claim = pendingClaims.find((x) => x.from_member_id === t.from && x.to_member_id === t.to);
+                  return claim ? (
+                    <p className="mt-2 rounded-lg bg-sunken p-2 text-[13px]">
+                      You said you paid {money(BigInt(claim.amount))}. Waiting for {name(t.to)} to confirm it.
+                    </p>
+                  ) : null;
+                })() : null}
                 {t.link && (!me || youPay) ? (
                   <div className="mt-3">
                     <a className="btn btn-primary w-full" href={t.link}>Pay {money(t.amount)} with UPI</a>
@@ -111,6 +129,21 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
                   </div>
                 ) : youPay && !t.link ? (
                   <p className="mt-2 text-[13px] text-muted">{trip.baseCurrency === "INR" ? `${name(t.to)} hasn't added a UPI ID yet. Pay them directly.` : "Pay them directly; UPI works for rupee trips only."}</p>
+                ) : null}
+                {youPay && !pendingClaims.some((x) => x.from_member_id === t.from && x.to_member_id === t.to) ? (
+                  <form method="post" action={`/g/${token}/claim`} className="mt-4 border-t border-line pt-3">
+                    <input type="hidden" name="from" value={t.from} />
+                    <input type="hidden" name="to" value={t.to} />
+                    <label className="label" htmlFor={`paid-${t.to}`}>Already paid? Tell {name(t.to)}</label>
+                    <div className="flex gap-2">
+                      <input id={`paid-${t.to}`} name="amount" className="field num" inputMode="decimal" defaultValue={toDecimalString(t.amount, trip.baseCurrency)} aria-label="Amount you paid" />
+                      <select name="method" className="field w-28 shrink-0" defaultValue={t.link ? "upi" : "cash"} aria-label="How you paid">
+                        <option value="upi">UPI</option><option value="cash">Cash</option><option value="bank">Bank</option><option value="other">Other</option>
+                      </select>
+                    </div>
+                    <button className="btn btn-quiet mt-2 w-full">I&apos;ve paid this</button>
+                    <p className="mt-1 text-[12px] text-muted">Only after the money has gone through. {name(t.to)} confirms it before balances change.</p>
+                  </form>
                 ) : null}
               </li>
             );

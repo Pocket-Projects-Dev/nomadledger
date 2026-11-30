@@ -71,6 +71,7 @@ const describe = (entity: string, data: unknown): string => {
   if (entity === "expense") return `Expense · ${String(d.title ?? "")}`;
   if (entity === "trip") return `Trip · ${String(d.name ?? "")}`;
   if (entity === "member") return `Person · ${String(d.displayName ?? "")}`;
+  if (entity === "claim") return `Confirmation · ${String(d.status ?? "")}`;
   return "Payment";
 };
 

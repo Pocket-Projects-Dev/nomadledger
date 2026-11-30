@@ -62,6 +62,12 @@ export const SettlementDataSchema = z.object({
   localDate: isoDate,
 });
 
+export const ClaimDataSchema = z.object({
+  tripId: uuid,
+  status: z.enum(["pending", "accepted", "declined"]),
+  settlementId: uuid.nullable(),
+});
+
 const base = { opId: uuid, entityId: uuid, baseVersion: z.number().int().min(0), deleted: z.boolean(), clientTs: z.string() };
 
 export const OpSchema = z.discriminatedUnion("entity", [
@@ -69,6 +75,7 @@ export const OpSchema = z.discriminatedUnion("entity", [
   z.object({ ...base, entity: z.literal("member"), data: MemberDataSchema }),
   z.object({ ...base, entity: z.literal("expense"), data: ExpenseDataSchema }),
   z.object({ ...base, entity: z.literal("settlement"), data: SettlementDataSchema }),
+  z.object({ ...base, entity: z.literal("claim"), data: ClaimDataSchema }),
 ]);
 
 /** The body is checked loosely; each op is then validated on its own so one bad op can't sink the batch. */
@@ -106,6 +113,8 @@ export type PullResponse = {
   members: Record<string, unknown>[];
   expenses: Record<string, unknown>[];
   settlements: Record<string, unknown>[];
+  /** Friends' "I've paid" claims; absent from servers before migration 005. */
+  claims?: Record<string, unknown>[];
   history: Record<string, unknown>[];
   cursor: number;
   more: boolean;

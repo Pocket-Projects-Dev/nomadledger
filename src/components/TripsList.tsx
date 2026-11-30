@@ -15,10 +15,10 @@ const EMOJIS = ["🧳", "🏖️", "🏔️", "🏙️", "🚆", "✈️", "🏕
 export function TripsList() {
   const data = useLiveQuery(async () => {
     const db = getDb();
-    const [trips, members, expenses, settlements] = await Promise.all([
-      db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(),
+    const [trips, members, expenses, settlements, claims] = await Promise.all([
+      db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(), db.claims.where("status").equals("pending").toArray(),
     ]);
-    return { trips: trips.filter((t) => !t.deleted), members, expenses, settlements };
+    return { trips: trips.filter((t) => !t.deleted), members, expenses, settlements, claims };
   }, []);
   const [creating, setCreating] = useState(false);
 
@@ -35,7 +35,7 @@ export function TripsList() {
         // Most recent activity first: the trip you're on stays at the top.
         const activity = [t.updatedAt, ...data.expenses.filter((e) => e.tripId === t.id).map((e) => e.updatedAt), ...data.settlements.filter((x) => x.tripId === t.id).map((x) => x.updatedAt)]
           .reduce((a, b) => (b > a ? b : a), "");
-        return { trip: t, s, activity };
+        return { trip: t, s, activity, toConfirm: data.claims.filter((c) => c.tripId === t.id).length };
       })
       .sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0));
   }, [data]);
@@ -53,7 +53,7 @@ export function TripsList() {
         />
       ) : (
         <ul className="space-y-3">
-          {cards.map(({ trip, s }) => (
+          {cards.map(({ trip, s, toConfirm }) => (
             <li key={trip.id}>
               <button className="card flex w-full items-center gap-4 p-4 text-left transition active:scale-[0.99]" onClick={() => navigate(`/trip/${trip.id}`)}>
                 <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-sunken text-[26px]" aria-hidden>{trip.emoji}</span>
@@ -62,6 +62,7 @@ export function TripsList() {
                   <span className="block text-[13px] text-muted">
                     <Money minor={s.totalSpent} currency={trip.baseCurrency} /> spent{trip.startDate ? ` · ${shortRange(trip.startDate, trip.endDate)}` : ""}
                   </span>
+                  {toConfirm > 0 ? <span className="mt-1 block text-[13px] font-semibold text-owe">{toConfirm} {toConfirm === 1 ? "payment" : "payments"} to confirm</span> : null}
                 </span>
                 <span className="text-right text-[13px]">
                   {s.ownerBalance > 0n ? (

@@ -5,8 +5,9 @@ import { coalesce, entityKeyOf, type OutboxRecord } from "../sync/outbox";
 import { computeExpense } from "../sync/compute";
 import { localFromRow } from "./rows";
 import { ensureRate } from "../fx/client";
+import { buildBackup, type Backup } from "./backup";
 import type { SplitSpec } from "../ledger/split";
-import type { FxMethod, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types";
+import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTrip } from "./types";
 
 /* ---------- clocks ---------- */
 
@@ -42,6 +43,7 @@ const expenseData = (e: LocalExpense) => ({
   fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, payerMemberId: e.payerMemberId,
   split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
 });
+const claimData = (c: LocalClaim) => ({ tripId: c.tripId, status: c.status, settlementId: c.settlementId });
 const settlementData = (s: LocalSettlement) => ({
   tripId: s.tripId, fromMemberId: s.fromMemberId, toMemberId: s.toMemberId,
   amount: s.amount, method: s.method, note: s.note, localDate: s.localDate,
@@ -51,25 +53,29 @@ type Change =
   | { entity: "trip"; row: LocalTrip }
   | { entity: "member"; row: LocalMember }
   | { entity: "expense"; row: LocalExpense }
-  | { entity: "settlement"; row: LocalSettlement };
+  | { entity: "settlement"; row: LocalSettlement }
+  | { entity: "claim"; row: LocalClaim };
 
 /** Apply changes locally and queue them, all in one IndexedDB transaction. Never touches the network. */
 async function commit(changes: Change[]): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.outbox], async () => {
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.outbox], async () => {
     for (const c of changes) {
       let tripId: string;
       let data: unknown;
+      let deleted = false;
       if (c.entity === "trip") { await db.trips.put(c.row); tripId = c.row.id; data = tripData(c.row); }
       else if (c.entity === "member") { await db.members.put(c.row); tripId = c.row.tripId; data = memberData(c.row); }
       else if (c.entity === "expense") { await db.expenses.put(c.row); tripId = c.row.tripId; data = expenseData(c.row); }
+      else if (c.entity === "claim") { await db.claims.put(c.row); tripId = c.row.tripId; data = claimData(c.row); }
       else { await db.settlements.put(c.row); tripId = c.row.tripId; data = settlementData(c.row); }
+      if (c.entity !== "claim") deleted = c.row.deleted;
 
       const key = entityKeyOf(c.entity, c.row.id);
       const existing = await db.outbox.get(key);
       const record = coalesce(
         existing,
-        { opId: uuidv7(), entity: c.entity, entityId: c.row.id, tripId, baseVersion: c.row.version, deleted: c.row.deleted, data },
+        { opId: uuidv7(), entity: c.entity, entityId: c.row.id, tripId, baseVersion: c.row.version, deleted, data },
         stamp(),
       );
       await db.outbox.put(record);
@@ -291,6 +297,74 @@ export async function setSettlementDeleted(id: string, deleted: boolean): Promis
   await commit([{ entity: "settlement", row: { ...s, deleted, updatedAt: stamp() } }]);
 }
 
+/* ---------- friends' "I've paid" claims ---------- */
+
+/** Confirm a friend's claim: records the payment and marks the claim accepted, in one go. */
+export async function acceptClaim(claimId: string): Promise<string | null> {
+  const db = getDb();
+  const c = await db.claims.get(claimId);
+  if (!c || c.status !== "pending") return null;
+  const now = stamp();
+  const settlement: LocalSettlement = {
+    id: uuidv7(), tripId: c.tripId, fromMemberId: c.fromMemberId, toMemberId: c.toMemberId, amount: c.amount,
+    method: c.method, note: c.note ? `Confirmed: ${c.note}`.slice(0, 200) : "Confirmed from their page",
+    localDate: todayLocal(), version: 0, deleted: false, createdAt: now, updatedAt: now,
+  };
+  await commit([
+    { entity: "settlement", row: settlement },
+    { entity: "claim", row: { ...c, status: "accepted", settlementId: settlement.id, updatedAt: stamp() } },
+  ]);
+  return settlement.id;
+}
+
+export async function declineClaim(claimId: string): Promise<void> {
+  const db = getDb();
+  const c = await db.claims.get(claimId);
+  if (!c || c.status !== "pending") return;
+  await commit([{ entity: "claim", row: { ...c, status: "declined", settlementId: null, updatedAt: stamp() } }]);
+}
+
+/** Undo a decision (from the toast): the payment it created is removed and the claim is pending again. */
+export async function reopenClaim(claimId: string): Promise<void> {
+  const db = getDb();
+  const c = await db.claims.get(claimId);
+  if (!c) return;
+  const s = c.settlementId ? await db.settlements.get(c.settlementId) : undefined;
+  const changes: Change[] = [{ entity: "claim", row: { ...c, status: "pending", settlementId: null, updatedAt: stamp() } }];
+  if (s) changes.unshift({ entity: "settlement", row: { ...s, deleted: true, updatedAt: stamp() } });
+  await commit(changes);
+}
+
+/* ---------- your own backup ---------- */
+
+export async function exportBackup(): Promise<Backup> {
+  const db = getDb();
+  const [trips, members, expenses, settlements, profile, session] = await Promise.all([
+    db.trips.toArray(), db.members.toArray(), db.expenses.toArray(), db.settlements.toArray(),
+    getMeta<Profile>("profile"), getMeta<{ email: string }>("session"),
+  ]);
+  const backup = buildBackup({ exportedAt: new Date().toISOString(), account: session?.email ?? null, profile: profile ?? null, trips, members, expenses, settlements });
+  await setMeta("lastBackupAt", backup.exportedAt);
+  return backup;
+}
+
+/**
+ * Puts everything from a backup back on this phone and sends it to the server again.
+ * The server reconciles: missing items are recreated, unchanged ones are saved as-is, and
+ * anything changed since the backup comes back for review rather than being overwritten.
+ */
+export async function restoreBackup(b: Backup): Promise<number> {
+  const changes: Change[] = [
+    ...b.trips.map((row) => ({ entity: "trip" as const, row: { ...row, updatedAt: stamp() } })),
+    ...b.members.map((row) => ({ entity: "member" as const, row: { ...row, updatedAt: stamp() } })),
+    ...b.expenses.map((row) => ({ entity: "expense" as const, row: { ...row, updatedAt: stamp() } })),
+    ...b.settlements.map((row) => ({ entity: "settlement" as const, row: { ...row, updatedAt: stamp() } })),
+  ];
+  await commit(changes);
+  if (b.profile && !(await getMeta<Profile>("profile"))?.upiId) await saveProfile(b.profile);
+  return changes.length;
+}
+
 /* ---------- review queue ---------- */
 
 /** Keep the version on this device: requeue it on top of the server's version. */
@@ -308,7 +382,7 @@ export async function resolveKeepMine(entityKey: string): Promise<void> {
 /** Throw away this device's change and take the server's version. */
 export async function resolveUseServer(entityKey: string): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements], async () => {
+  await db.transaction("rw", [db.outbox, db.conflicts, db.trips, db.members, db.expenses, db.settlements, db.claims], async () => {
     const c = await db.conflicts.get(entityKey);
     if (c) await putServerRow(c.entity, c.serverRow);
     await db.outbox.delete(entityKey);
@@ -341,6 +415,7 @@ export async function discardRejected(entityKey: string): Promise<void> {
     if (rec.entity === "trip") await db.trips.delete(rec.entityId);
     else if (rec.entity === "member") await db.members.delete(rec.entityId);
     else if (rec.entity === "expense") await db.expenses.delete(rec.entityId);
+    else if (rec.entity === "claim") await setMeta("cursor", 0);
     else await db.settlements.delete(rec.entityId);
   } else {
     await setMeta("cursor", 0); // full re-download restores the server copy
@@ -354,5 +429,6 @@ export async function putServerRow(entity: string, row: Record<string, unknown>)
   if (entity === "trip") await db.trips.put(local as LocalTrip);
   else if (entity === "member") await db.members.put(local as LocalMember);
   else if (entity === "expense") await db.expenses.put(local as LocalExpense);
+  else if (entity === "claim") await db.claims.put(local as LocalClaim);
   else await db.settlements.put(local as LocalSettlement);
 }

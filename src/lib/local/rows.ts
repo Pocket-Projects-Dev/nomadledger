@@ -1,4 +1,4 @@
-import type { LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTrip } from "./types.ts";
+import type { LocalClaim, LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTrip } from "./types.ts";
 import type { SplitSpec } from "../ledger/split.ts";
 
 /** Server rows arrive in snake_case with bigint columns as JSON numbers. Convert to device records. */
@@ -87,6 +87,23 @@ export function settlementFromRow(r: Record<string, unknown>): LocalSettlement {
   };
 }
 
+export function claimFromRow(r: Record<string, unknown>): LocalClaim {
+  return {
+    id: str(r.id),
+    tripId: str(r.trip_id),
+    fromMemberId: str(r.from_member_id),
+    toMemberId: str(r.to_member_id),
+    amount: amt(r.amount),
+    method: (str(r.method) || "upi") as LocalClaim["method"],
+    note: s(r.note),
+    status: (str(r.status) || "pending") as LocalClaim["status"],
+    settlementId: s(r.settlement_id),
+    version: num(r.version),
+    createdAt: str(r.created_at),
+    updatedAt: str(r.updated_at),
+  };
+}
+
 export function historyFromRow(r: Record<string, unknown>): LocalHistory {
   return {
     id: num(r.id),
@@ -108,6 +125,8 @@ export function localFromRow(entity: string, r: Record<string, unknown>) {
       return memberFromRow(r);
     case "expense":
       return expenseFromRow(r);
+    case "claim":
+      return claimFromRow(r);
     default:
       return settlementFromRow(r);
   }

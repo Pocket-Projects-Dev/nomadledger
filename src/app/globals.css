@@ -201,6 +201,8 @@ input[type="date"].field::-webkit-date-and-time-value { text-align: left; }
   box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.35);
   animation: toast-in 240ms var(--ease-spring) both;
 }
+/* With a sheet open, messages move to the top so they never cover the sheet's buttons. */
+body:has(.sheet) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top, 0px)); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ---------- floating add button ---------- */

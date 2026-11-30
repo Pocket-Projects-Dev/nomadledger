@@ -33,7 +33,7 @@ Dashboard menu names can shift slightly over time. If a label doesn't match exac
 ### 2b. Run the SQL files, in order
 1. Open **SQL Editor** in the left sidebar and click **New query**.
 2. Open `database/migrations/001_schema.sql`, copy all of it, paste it into the SQL Editor, and click **Run**. You should see "Success. No rows returned".
-3. Do the same for `002_security.sql`, `003_sync_function.sql` and `004_budgets_fx_cost_sync_order.sql`.
+3. Do the same for `002_security.sql`, `003_sync_function.sql`, `004_budgets_fx_cost_sync_order.sql` and `005_payment_claims.sql`.
 4. Paste `database/health/health_check.sql` and run it. Nothing should say **FAIL**.
 5. Tick them off in `database/MIGRATIONS_LOG.md`.
 
@@ -75,6 +75,12 @@ Go to **Authentication → Sign In / Providers → Google**. It needs a Google C
 4. Click **Deploy**. When it finishes, open the `.vercel.app` address.
    - If you see **"Almost there"**, an environment variable is missing. Add it under **Settings → Environment Variables**, then **Deployments → ⋯ → Redeploy**. Public variables are built into the app, so they only take effect after a redeploy.
 5. Every future commit to `main` deploys automatically.
+
+### Keep the free database awake
+Free Supabase projects pause after about a week without use, which stops sync until you resume them. The repo has a GitHub Action that prevents this:
+1. On GitHub: repo → **Settings → Secrets and variables → Actions → Variables → New repository variable**.
+2. Name `APP_URL`, value your app's address, e.g. `https://nomadledger.in` (no trailing slash).
+3. **Actions → Keep Supabase awake → Run workflow**. A green tick means it works; it then runs every two days on its own.
 
 ## 4. GoDaddy: connect your domain
 

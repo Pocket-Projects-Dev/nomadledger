@@ -9,7 +9,7 @@ export type OutboxStatus = "pending" | "conflict" | "rejected";
 export type OutboxRecord = {
   entityKey: string; // `${entity}:${entityId}` — primary key
   opId: string;
-  entity: "trip" | "member" | "expense" | "settlement";
+  entity: "trip" | "member" | "expense" | "settlement" | "claim";
   entityId: string;
   tripId: string;
   baseVersion: number;
