@@ -108,7 +108,14 @@ export function TripView({ tripId }: { tripId: string }) {
     return m?.isOwner ? "You" : m?.displayName ?? "Someone";
   };
   const liveWallets = data.wallets.filter((w) => !w.deleted);
-  const payerLabel = (e: LocalExpense) => (e.walletId ? data.wallets.find((w) => w.id === e.walletId)?.name ?? "Card" : nameOf(e.payerMemberId));
+  const payerLabel = (e: LocalExpense) => {
+    const who = nameOf(e.payerMemberId);
+    const card = e.walletId ? data.wallets.find((w) => w.id === e.walletId) : undefined;
+    if (card) return `${who} paid with ${card.name}${card.last4 ? ` ••${card.last4}` : ""}`;
+    if (e.payMethod === "cash") return `${who} paid cash`;
+    if (e.payMethod === "upi") return `${who} paid by UPI`;
+    return `${who} paid`;
+  };
   const provisional = live.filter((e) => e.fxMethod === "provisional").length;
   const toConfirm = data.claims.filter((c) => c.status === "pending");
 
@@ -183,7 +190,7 @@ export function TripView({ tripId }: { tripId: string }) {
               </ol>
             </section>
           ) : null}
-          {liveWallets.map((w) => {
+          {liveWallets.filter((w) => data.topups.some((t) => !t.deleted && t.walletId === w.id)).map((w) => {
             const st = walletState(w, data.topups, data.expenses, trip.baseCurrency);
             return (
               <button key={w.id} className="mb-3 flex w-full items-center gap-3 rounded-xl border border-line bg-card p-3 text-left text-[14px]" onClick={() => setTab("balances")}>
@@ -401,13 +408,13 @@ function SwipeRow({ expense: e, trip, unsynced, payer, onOpen }: {
         role="button"
         tabIndex={0}
         onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onOpen(); } }}
-        aria-label={`${e.title}, ${spokenMoney(e.originalAmount, e.originalCurrency)}, paid by ${payer}${unsynced ? ", not synced yet" : ""}`}
+        aria-label={`${e.title}, ${spokenMoney(e.originalAmount, e.originalCurrency)}, ${payer}${unsynced ? ", not synced yet" : ""}`}
       >
         <span className={`cat-badge cat-${e.category} grid size-10 shrink-0 place-items-center rounded-xl`}><cat.Icon size={18} /></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">{e.title}</span>
           <span className="block truncate text-[13px] text-muted">
-            {payer} paid · {people} {people === 1 ? "person" : "people"}
+            {payer} · {people} {people === 1 ? "person" : "people"}
             {e.fxMethod === "provisional" ? <span className="text-owe"> · offline rate</span> : null}
           </span>
         </span>

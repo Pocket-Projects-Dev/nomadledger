@@ -34,7 +34,7 @@ export function QuickAdd({ trip, members, wallets, topups, expenses, lastCurrenc
     if (!fx) { toast(`No ${d.currency} rate saved on this phone yet. Use + to enter the rate.`); return; }
     const id = await saveExpense({
       tripId: trip.id, title: d.title, category: d.category, localDate: date, originalAmount: d.minor.toString(), originalCurrency: d.currency,
-      ...fx, walletId: d.walletId, payerMemberId: d.payerId, split: { type: "equal", members: d.participantIds }, notes: null,
+      ...fx, walletId: d.walletId, payMethod: d.payMethod, payerMemberId: d.payerId, split: { type: "equal", members: d.participantIds }, notes: null,
     });
     haptic(15);
     setText("");
@@ -57,7 +57,7 @@ export function QuickAdd({ trip, members, wallets, topups, expenses, lastCurrenc
                 <span className="font-semibold text-ink">{d.title}</span> ·{" "}
                 <span className={d.currency !== trip.baseCurrency ? "rounded bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] px-1 font-semibold text-ink" : ""}>{formatMoney(d.minor, d.currency)}</span>
                 {" "}· {categoryOf(d.category).label} ·{" "}
-                {d.walletId ? wallets.find((w) => w.id === d.walletId)?.name : `${nameOf(d.payerId)} paid`} · {d.participantIds.length === members.length ? "everyone" : d.participantIds.map(nameOf).join(", ")}
+                {d.walletId ? `${nameOf(d.payerId)} · ${wallets.find((w) => w.id === d.walletId)?.name}` : `${nameOf(d.payerId)} paid${d.payMethod === "cash" ? " cash" : d.payMethod === "upi" ? " by UPI" : ""}`} · {d.participantIds.length === members.length ? "everyone" : d.participantIds.map(nameOf).join(", ")}
               </span>
               <button className="btn btn-primary min-h-[34px] shrink-0 px-3 text-[13px]" disabled={busy}>Add</button>
             </>

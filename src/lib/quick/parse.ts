@@ -18,6 +18,7 @@ export type QuickDraft = {
   category: string;
   payerId: string;
   walletId: string | null;
+  payMethod: "cash" | "card" | "upi" | null;
   participantIds: string[]; // everyone when not named
 };
 
@@ -77,6 +78,8 @@ export function parseQuickAdd(text: string, ctx: QuickContext): { ok: true; draf
   };
   let payerId: string | null = null;
   let walletId: string | null = null;
+  let wantCard = false;
+  let payMethod: "cash" | "upi" | null = null;
   const words: string[] = [];
   tokens = rest;
   for (let i = 0; i < tokens.length; i++) {
@@ -85,7 +88,9 @@ export function parseQuickAdd(text: string, ctx: QuickContext): { ok: true; draf
       const id = nameMatch(tokens[i + 2]);
       if (id) { payerId = id; i += 2; continue; }
     }
-    if (/^(card|forex)$/i.test(t) && ctx.wallets.length > 0) { walletId = ctx.wallets[0].id; continue; }
+    if (/^(card|forex|credit|debit)$/i.test(t) && ctx.wallets.length > 0) { wantCard = true; continue; }
+    if (/^cash$/i.test(t)) { payMethod = "cash"; continue; }
+    if (/^(upi|gpay|phonepe|paytm)$/i.test(t)) { payMethod = "upi"; continue; }
     const w = ctx.wallets.find((x) => x.name.toLowerCase().split(/\s+/)[0] === t.toLowerCase());
     if (w && !nameMatch(t)) { walletId = w.id; continue; }
     if (/^paid$/i.test(t) && words.length > 0 && nameMatch(words[words.length - 1])) {
@@ -105,6 +110,11 @@ export function parseQuickAdd(text: string, ctx: QuickContext): { ok: true; draf
     if (id) { participants = [...new Set([...(participants && participants.length !== ctx.members.length ? participants : []), id])]; continue; }
     titleWords.push(w);
   }
+  // "card" means the payer's own card (yours by default); naming a card picks it directly.
+  if (wantCard && !walletId) {
+    const who = payerId ?? ctx.members.find((m) => m.isOwner)?.id;
+    walletId = (ctx.wallets.find((x) => x.holderMemberId === who) ?? ctx.wallets[0]).id;
+  }
   const payer = walletId ? ctx.wallets.find((x) => x.id === walletId)!.holderMemberId : payerId ?? ctx.members.find((m) => m.isOwner)?.id ?? ctx.members[0]?.id;
   if (!payer) return { ok: false, error: "Add people to the trip first" };
   // Naming only others means "split between them"; the payer is added only if named.
@@ -119,7 +129,7 @@ export function parseQuickAdd(text: string, ctx: QuickContext): { ok: true; draf
     ok: true,
     draft: {
       title: title ? title[0].toUpperCase() + title.slice(1) : category === "other" ? "Expense" : category[0].toUpperCase() + category.slice(1),
-      amount, minor, currency: cur, category, payerId: payer, walletId, participantIds: participants,
+      amount, minor, currency: cur, category, payerId: payer, walletId, payMethod: walletId ? "card" : payMethod, participantIds: participants,
     },
   };
 }

@@ -7,7 +7,7 @@ export type TripInfo = {
   baseCurrency: string;
   memberIds: Set<string>;
   /** Shared cards on the server: id → holder. Empty before migration 006. */
-  wallets?: Map<string, { holder: string }>;
+  wallets?: Map<string, { holder: string; kind?: string }>;
 };
 
 /** What the server needs from the database. The route wires these to Supabase; tests use fakes. */
@@ -114,6 +114,10 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
         const w = trip.wallets?.get(t.walletId);
         if (!w || !known(t.memberId)) {
           results.push({ opId: op.opId, status: "retry", error: "Waiting for its card or person to sync first" });
+          continue;
+        }
+        if (w.kind === "credit" && !op.deleted) {
+          results.push({ opId: op.opId, status: "rejected", error: "Credit cards aren't topped up. Delete this top-up." });
           continue;
         }
         // Money from anyone but the holder is money given to the holder. The holder's own top-up moves nothing.

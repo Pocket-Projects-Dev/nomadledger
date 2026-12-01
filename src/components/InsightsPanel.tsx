@@ -178,6 +178,30 @@ export function InsightsPanel({ trip, members, expenses, settlements, wallets = 
               </ul>
             </>
           ) : null}
+          {(() => {
+            const byCard = new Map<string, { cost: bigint; pcts: number[] }>();
+            for (const i of fx.items) {
+              const e = live.find((x) => x.id === i.id);
+              const key = e?.walletId ?? (e?.payMethod === "cash" ? "cash" : "other");
+              const cur = byCard.get(key) ?? { cost: 0n, pcts: [] };
+              byCard.set(key, { cost: cur.cost + i.cost, pcts: [...cur.pcts, i.markupPct] });
+            }
+            if (byCard.size < 2 && !wallets.length) return null;
+            const label = (k: string) => { const w = wallets.find((x) => x.id === k); return w ? `${w.name}${w.last4 ? ` ••${w.last4}` : ""}` : k === "cash" ? "Cash" : "Other"; };
+            return (
+              <div className="mt-3 rounded-xl bg-sunken p-3">
+                <p className="mb-1 text-[13px] font-semibold">By card</p>
+                <ul className="space-y-1 text-[13px]">
+                  {[...byCard.entries()].sort((a, b) => (a[1].cost > b[1].cost ? -1 : 1)).map(([k, v]) => (
+                    <li key={k} className="flex justify-between gap-3">
+                      <span className="truncate">{label(k)}</span>
+                      <span className="num shrink-0 text-muted">{(v.pcts.reduce((a, b) => a + b, 0) / v.pcts.length).toFixed(1)}% · {money(v.cost)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
           <p className="mt-2 text-[13px] text-muted">
             {fx.items.length < fx.foreignCount
               ? `For ${fx.foreignCount - fx.items.length} foreign ${fx.foreignCount - fx.items.length === 1 ? "expense" : "expenses"}, type what your card or forex card actually charged in ${base} to see the hidden markup.`

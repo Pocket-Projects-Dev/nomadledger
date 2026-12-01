@@ -46,6 +46,8 @@ export type LocalExpense = {
   fxRefRate?: string | null;
   /** Set when the expense was paid with a shared card (the card's holder is then the payer). */
   walletId?: string | null;
+  /** How it was paid: cash, UPI, a card (walletId says which), or other. */
+  payMethod?: PayMethod | null;
   baseAmount: string;
   payerMemberId: string;
   split: SplitSpec;
@@ -73,12 +75,19 @@ export type LocalSettlement = {
 };
 
 /** A card everyone tops up (usually yours). Spends paid with it count as paid by its holder. */
+export type CardKind = "debit" | "credit" | "forex";
+export type PayMethod = "cash" | "card" | "upi" | "other";
+
 export type LocalWallet = {
   id: string;
   tripId: string;
   name: string;
   holderMemberId: string;
   currency: string;
+  /** debit, credit or forex. Credit cards are never topped up. */
+  kind?: CardKind;
+  /** Only ever the last four digits. Full card numbers are never stored. */
+  last4?: string | null;
   version: number;
   deleted: boolean;
   createdAt: string;

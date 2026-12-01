@@ -6,7 +6,10 @@ import { walletState } from "@/lib/ledger/wallets";
 import type { LocalExpense, LocalMember, LocalTopup, LocalTrip, LocalWallet } from "@/lib/local/types";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
-import { Avatar, Money, Sheet, haptic, toast, useSubmit } from "./ui";
+import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
+
+const KIND_LABEL = { debit: "Debit", credit: "Credit", forex: "Forex" } as const;
+const cardLabel = (w: LocalWallet) => `${KIND_LABEL[w.kind ?? "debit"]}${w.last4 ? ` ••${w.last4}` : ""}`;
 
 const trimZeros = (v: string) => (v.includes(".") ? v.replace(/\.?0+$/, "") : v);
 
@@ -31,8 +34,8 @@ export function CardPanel({ trip, members, allMembers, wallets, topups, expenses
         <button className="card flex w-full items-center gap-3 p-3 text-left" onClick={() => setEditWallet(null)}>
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><CreditCard size={18} /></span>
           <span className="min-w-0 flex-1">
-            <span className="block font-semibold">Pooling money on a card?</span>
-            <span className="block text-[13px] text-muted">Track top-ups, what&apos;s left and who put in what.</span>
+            <span className="block font-semibold">Add a card</span>
+            <span className="block text-[13px] text-muted">Debit, credit or forex. Pick it when you log a spend; pooled cards track top-ups too.</span>
           </span>
           <Plus size={18} className="text-brand" />
         </button>
@@ -43,7 +46,7 @@ export function CardPanel({ trip, members, allMembers, wallets, topups, expenses
         ))
       )}
       {live.length > 0 ? (
-        <button className="text-[13px] text-brand" onClick={() => setEditWallet(null)}>+ Another card</button>
+        <button className="text-[13px] text-brand" onClick={() => setEditWallet(null)}>+ Add a card</button>
       ) : null}
 
       <WalletSheet open={editWallet !== undefined} onClose={() => setEditWallet(undefined)} trip={trip} members={members}
@@ -69,11 +72,21 @@ function WalletCard({ trip, wallet, topups, expenses, nameOf, onEdit, onTopup }:
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[var(--brand-soft)] text-brand"><CreditCard size={18} /></span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{wallet.name}</p>
-          <p className="text-[13px] text-muted">Held by {nameOf(wallet.holderMemberId).replace(/^You$/, "you")} · {wallet.currency}</p>
+          <p className="text-[13px] text-muted">{cardLabel(wallet)} · {nameOf(wallet.holderMemberId).replace(/^You$/, "yours").replace(/^(?!yours$)(.*)$/, "$1's")} · {wallet.currency}</p>
         </div>
         <button className="grid size-8 place-items-center rounded-full border border-line" onClick={onEdit} aria-label={`Edit ${wallet.name}`}><Pencil size={14} /></button>
       </div>
 
+      {st.toppedUp === 0n ? (
+        <div className="mt-3">
+          <p className="text-[13px] text-muted">Spent on this card</p>
+          <p className="display num text-[28px] font-extrabold">{formatMoney(st.spent, base)}</p>
+          <p className="text-[13px] text-muted">{st.spendCount} {st.spendCount === 1 ? "spend" : "spends"}{wallet.kind === "credit" ? " · settle the bill with your bank as usual" : ""}</p>
+          {wallet.kind !== "credit" ? (
+            <button className="btn btn-quiet mt-3 w-full" onClick={() => onTopup(null)}><Plus size={17} /> Add a top-up</button>
+          ) : null}
+        </div>
+      ) : (<>
       <div className="mt-3">
         <p className="text-[13px] text-muted">{st.left < 0n ? "Spent more than was put in" : "Left on the card"}</p>
         <p className={`display num text-[28px] font-extrabold ${st.left < 0n ? "text-owe" : ""}`}>
@@ -104,7 +117,7 @@ function WalletCard({ trip, wallet, topups, expenses, nameOf, onEdit, onTopup }:
         </div>
       ) : null}
 
-      <button className="btn btn-primary mt-4 w-full" onClick={() => onTopup(null)}><Plus size={17} /> Add a top-up</button>
+      {wallet.kind !== "credit" ? <button className="btn btn-primary mt-4 w-full" onClick={() => onTopup(null)}><Plus size={17} /> Add a top-up</button> : null}
 
       {tops.length > 0 ? (
         <ul className="mt-3 divide-y divide-[var(--border)] text-[14px]">
@@ -127,6 +140,7 @@ function WalletCard({ trip, wallet, topups, expenses, nameOf, onEdit, onTopup }:
           When someone puts money on the card, add it here. Their top-ups count as money given to {nameOf(wallet.holderMemberId).replace(/^You$/, "you")}, so balances stay right.
         </p>
       )}
+      </>)}
     </div>
   );
 }
@@ -138,18 +152,22 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
   const [name, setName] = useState("");
   const [holder, setHolder] = useState("");
   const [currency, setCurrency] = useState(trip.baseCurrency);
+  const [kind, setKind] = useState<"debit" | "credit" | "forex">("debit");
+  const [last4, setLast4] = useState("");
   const [busy, submit] = useSubmit();
 
   useEffect(() => {
     if (!open) return;
-    setName(wallet?.name ?? "Forex card");
+    setKind(wallet?.kind ?? "debit");
+    setLast4(wallet?.last4 ?? "");
+    setName(wallet?.name ?? "");
     setHolder(wallet?.holderMemberId ?? owner?.id ?? "");
     setCurrency(wallet?.currency ?? trip.baseCurrency);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = () => submit(async () => {
-    await saveWallet({ id: wallet?.id, tripId: trip.id, name, holderMemberId: holder, currency });
-    toast(wallet ? "Card saved" : "Card added. Add the first top-up.");
+    await saveWallet({ id: wallet?.id, tripId: trip.id, name: name.trim() || `${KIND_LABEL[kind]} card`, holderMemberId: holder, currency, kind, last4: last4 || null });
+    toast(wallet ? "Card saved" : kind === "credit" ? "Card added. Pick it under “Paid with” when you log a spend." : "Card added. Pick it under “Paid with”, and add top-ups if friends chip in.");
     onClose();
   });
   async function remove() {
@@ -160,15 +178,18 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
 
   return (
     <Sheet open={open} onClose={onClose} title={wallet ? "Edit card" : "Shared card"}
-      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !holder || busy} onClick={() => void save()}>{wallet ? "Save" : "Add card"}</button>}>
-      {!wallet ? (
-        <p className="mb-4 rounded-xl bg-sunken p-3 text-[14px]">
-          For money everyone puts on one card. Friends&apos; top-ups count as money they&apos;ve given the card&apos;s holder; spends paid with the card count as paid by the holder. Balances then show who&apos;s ahead.
-        </p>
-      ) : null}
+      footer={<button className="btn btn-primary w-full" disabled={!holder || busy || (last4.length > 0 && last4.length !== 4)} onClick={() => void save()}>{wallet ? "Save" : "Add card"}</button>}>
+      <div className="mb-4">
+        <Segmented<"debit" | "credit" | "forex"> label="Card type" value={kind} onChange={(v) => { if (!hasTopups) setKind(v); }}
+          options={[{ value: "debit", label: "Debit" }, { value: "credit", label: "Credit" }, { value: "forex", label: "Forex" }]} />
+      </div>
       <label className="label" htmlFor="w-name">Name</label>
-      <input id="w-name" className="field" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder="Forex card" />
-      <label className="label mt-4" htmlFor="w-holder">Who holds it</label>
+      <input id="w-name" className="field" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === "credit" ? "HDFC Regalia" : kind === "forex" ? "Niyo Global" : "Travel debit card"} />
+      <label className="label mt-4" htmlFor="w-last4">Last 4 digits (optional)</label>
+      <input id="w-last4" className="field num" inputMode="numeric" autoComplete="off" maxLength={4} value={last4}
+        onChange={(e) => setLast4(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="4417" />
+      <p className="mt-1 text-[13px] text-muted">Only the last 4, to tell your cards apart. Never enter the full number, expiry or CVV: NomadLedger doesn&apos;t store them.</p>
+      <label className="label mt-4" htmlFor="w-holder">Whose card</label>
       <select id="w-holder" className="field" value={holder} disabled={hasTopups} onChange={(e) => setHolder(e.target.value)}>
         {members.map((m) => <option key={m.id} value={m.id}>{m.isOwner ? "You" : m.displayName}</option>)}
       </select>
@@ -177,7 +198,9 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
         {COMMON_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
       </select>
       <p className="mt-1 text-[13px] text-muted">
-        {hasTopups ? "Holder and currency are fixed once money is on the card." : `For a multi-currency card, pick the currency you load most. Top-ups are always recorded in ${trip.baseCurrency}.`}
+        {hasTopups ? "Owner, type and currency are fixed once money is on the card." : kind === "credit"
+          ? "Spends on it count as paid by its owner. Credit cards aren't topped up."
+          : `Spends on it count as paid by its owner. If friends put money on it, add their top-ups and balances stay right. For a multi-currency card, pick the currency you load most.`}
       </p>
       {wallet ? <button className="btn btn-danger mt-6 w-full" onClick={() => void remove()}>Remove card</button> : null}
     </Sheet>

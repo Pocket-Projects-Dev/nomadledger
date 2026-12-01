@@ -63,7 +63,7 @@ export function ImportSheet({ open, onClose, trip, members, wallets, topups, exp
           <p className="mb-3 text-[14px] text-muted">Copy the transaction list from your card app, bank statement or a CSV and paste it here. Nothing leaves this phone.</p>
           <label className="label" htmlFor="imp-with">Paid with</label>
           <select id="imp-with" className="field mb-3" value={paidWith} onChange={(e) => setPaidWith(e.target.value)}>
-            {wallets.map((w) => <option key={w.id} value={`w:${w.id}`}>{w.name} ({w.currency})</option>)}
+            {wallets.map((w) => <option key={w.id} value={`w:${w.id}`}>{w.name}{w.last4 ? ` ••${w.last4}` : ""} ({w.kind ?? "debit"}, {w.currency})</option>)}
             {members.map((m) => <option key={m.id} value={`m:${m.id}`}>{m.isOwner ? "You (your own card)" : `${m.displayName}'s card`}</option>)}
           </select>
           <label className="label" htmlFor="imp-text">Transactions</label>

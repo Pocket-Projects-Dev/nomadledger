@@ -1,5 +1,23 @@
 # Changelog
 
+## v6 · 30 Nov 2026 · Cards and how you paid
+
+**Run first:** `database/migrations/008_card_types.sql` in Supabase, then `database/health/health_check.sql` (expect "version 8" and no FAIL).
+**Files to delete by hand:** none.
+
+### New
+- **Any card, not just a pooled one.** Under Balances, **Add a card**:
+  - choose Debit, Credit or Forex, then its name, last 4 digits (optional), owner and currency;
+  - existing cards become Debit cards automatically.
+- **Only the last 4 digits are ever stored.** The form keeps at most 4 digits, and the database refuses anything else. Full card numbers, expiry dates and CVVs are never asked for or kept.
+- **"Paid with" on every expense.** After choosing who paid, pick Cash, UPI or one of their cards.
+  - The list then reads like "You paid with HDFC Regalia ••4417" or "Bala paid cash".
+  - Switching who paid drops a card that isn't theirs.
+  - The next expense remembers how you paid.
+- **Top-ups for debit and forex cards only.** Credit cards can't be topped up, and the server enforces it. A credit card shows what was spent on it.
+- **Forex markup by card** in Insights: which card cost you the most in markups.
+- **Quick add** understands `cash`, `upi` and `card`. `card` means the payer's own card: `museum 25 card paid by bala` uses Bala's card in its currency.
+
 ## v5 · 30 Nov 2026 · "Boosted"
 
 **Run first:** `database/migrations/007_close_trip.sql` in Supabase, then `database/health/health_check.sql` (expect "version 7" and no FAIL).

@@ -46,6 +46,7 @@ export const ExpenseDataSchema = z.object({
   fxMethod: z.enum(["same", "daily", "manual", "provisional"]),
   fxRefRate: rateString.nullable().optional(),
   walletId: uuid.nullable().optional(),
+  payMethod: z.enum(["cash", "card", "upi", "other"]).nullable().optional(),
   payerMemberId: uuid,
   split: SplitSpecSchema,
   notes: z.string().max(500).nullable(),
@@ -69,6 +70,9 @@ export const WalletDataSchema = z.object({
   name: z.string().trim().min(1).max(60),
   holderMemberId: uuid,
   currency: z.string().regex(/^[A-Z]{3}$/),
+  kind: z.enum(["debit", "credit", "forex"]).optional(),
+  // Only the last four digits, ever.
+  last4: z.string().regex(/^\d{4}$/).nullable().optional(),
 });
 
 export const TopupDataSchema = z.object({

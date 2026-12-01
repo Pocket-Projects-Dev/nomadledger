@@ -60,6 +60,7 @@ export function expenseFromRow(r: Record<string, unknown>): LocalExpense {
     fxMethod: str(r.fx_method) as LocalExpense["fxMethod"],
     fxRefRate: s(r.fx_ref_rate),
     walletId: s(r.wallet_id),
+    payMethod: (s(r.pay_method) as LocalExpense["payMethod"]) ?? null,
     baseAmount: amt(r.base_amount),
     payerMemberId: str(r.payer_member_id),
     split: r.split as SplitSpec,
@@ -93,6 +94,7 @@ export function walletFromRow(r: Record<string, unknown>): LocalWallet {
   return {
     id: str(r.id), tripId: str(r.trip_id), name: str(r.name), holderMemberId: str(r.holder_member_id),
     currency: str(r.currency), version: num(r.version), deleted: !!r.deleted, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
+    kind: ((s(r.kind) ?? "debit") as LocalWallet["kind"]), last4: s(r.last4),
   };
 }
 

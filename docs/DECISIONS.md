@@ -29,6 +29,9 @@
 | 2026-11-30 | Quick add and statement import are fixed-grammar parsers on the phone | Offline, free, predictable; you always see what was understood before it's saved |
 | 2026-11-30 | Closing a trip is a synced flag (trips.closed_at); leftover conversion loss is an ordinary shared expense | Nothing new for the ledger; the close is reversible |
 | 2026-11-30 | Trip Wrapped shows totals only | Safe to post publicly; nobody's debts in a picture |
+| 2026-11-30 | Cards store only type, name, owner, currency and the last 4 digits (checked in the database) | Keeps the app out of PCI DSS scope; last 4 is enough to tell cards apart |
+| 2026-11-30 | A card spend is always paid by the card's owner; "Paid with" lists only the payer's cards | One rule for balances, whoever's card it is |
+| 2026-11-30 | Credit cards can't be topped up (enforced on the server) | A top-up to a credit card would be a bill payment, not pooled money |
 | 2026-11-30 | Shared card = a holder plus top-ups. A friend's top-up posts like a payment to the holder; card spends are expenses paid by the holder | Pooled money without changing the split model; leftover card money is simply with the holder, so normal settle-up covers it |
 | 2026-11-30 | Card spends in the card's currency default to the load rate worked out from top-ups | That's what the money actually cost; the official rate is still kept to show the markup |
 | 2026-11-30 | Card holder and currency are fixed once it has top-ups (enforced on the server) | Changing them later would silently change the meaning of every top-up |

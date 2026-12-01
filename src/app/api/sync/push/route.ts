@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
       if (!trip) return { trip: null, error: null };
       const [{ data: members, error: mErr }, { data: wallets, error: wErr }] = await Promise.all([
         supabase.from("members").select("id").eq("trip_id", tripId),
-        supabase.from("wallets").select("id, holder_member_id").eq("trip_id", tripId),
+        supabase.from("wallets").select("*").eq("trip_id", tripId),
       ]);
       if (mErr) return { trip: null, error: mErr };
       // Before migration 006 there's no wallets table; that just means no cards.
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
       const info: TripInfo = {
         baseCurrency: trip.base_currency as string,
         memberIds: new Set((members ?? []).map((m) => m.id as string)),
-        wallets: new Map((wallets ?? []).map((w) => [w.id as string, { holder: w.holder_member_id as string }])),
+        wallets: new Map((wallets ?? []).map((w) => [w.id as string, { holder: w.holder_member_id as string, kind: (w.kind as string | undefined) ?? "debit" }])),
       };
       return { trip: info, error: null };
     },

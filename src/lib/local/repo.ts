@@ -41,10 +41,10 @@ const memberData = (m: LocalMember) => ({ tripId: m.tripId, displayName: m.displ
 const expenseData = (e: LocalExpense) => ({
   tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
   originalAmount: e.originalAmount, originalCurrency: e.originalCurrency, fxRate: e.fxRate,
-  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, walletId: e.walletId ?? null, payerMemberId: e.payerMemberId,
+  fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, walletId: e.walletId ?? null, payMethod: e.payMethod ?? null, payerMemberId: e.payerMemberId,
   split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
 });
-const walletData = (w: LocalWallet) => ({ tripId: w.tripId, name: w.name, holderMemberId: w.holderMemberId, currency: w.currency });
+const walletData = (w: LocalWallet) => ({ tripId: w.tripId, name: w.name, holderMemberId: w.holderMemberId, currency: w.currency, kind: w.kind ?? "debit", last4: w.last4 ?? null });
 const topupData = (t: LocalTopup) => ({
   tripId: t.tripId, walletId: t.walletId, memberId: t.memberId, amount: t.amount, loadedAmount: t.loadedAmount,
   localDate: t.localDate, note: t.note,
@@ -196,6 +196,7 @@ export type ExpenseInput = {
   fxMethod: FxMethod;
   fxRefRate?: string | null;
   walletId?: string | null;
+  payMethod?: "cash" | "card" | "upi" | "other" | null;
   payerMemberId: string;
   split: SplitSpec;
   notes: string | null;
@@ -226,6 +227,7 @@ export async function saveExpense(input: ExpenseInput): Promise<string> {
     fxMethod,
     fxRefRate: input.originalCurrency === trip.baseCurrency ? null : input.fxRefRate ?? null,
     walletId: input.walletId ?? null,
+    payMethod: input.walletId ? "card" : input.payMethod ?? null,
     baseAmount: computed.baseAmount,
     payerMemberId: input.payerMemberId,
     split: input.split,
@@ -280,7 +282,7 @@ export async function refreshRates(tripId: string): Promise<{ updated: number; f
       originalAmount: e.originalAmount, originalCurrency: e.originalCurrency,
       fxRate: official ? r.rate : e.fxRate, fxRateDate: official ? r.rateDate : e.fxRateDate,
       fxMethod: official ? "daily" : "manual", fxRefRate: official ? null : r.rate,
-      walletId: e.walletId ?? null, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+      walletId: e.walletId ?? null, payMethod: e.payMethod ?? null, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
     });
     updated++;
   }
@@ -313,13 +315,17 @@ export async function setSettlementDeleted(id: string, deleted: boolean): Promis
 
 /* ---------- shared cards ---------- */
 
-export async function saveWallet(input: { id?: string; tripId: string; name: string; holderMemberId: string; currency: string }): Promise<string> {
+export async function saveWallet(input: {
+  id?: string; tripId: string; name: string; holderMemberId: string; currency: string; kind?: "debit" | "credit" | "forex"; last4?: string | null;
+}): Promise<string> {
   const db = getDb();
   const existing = input.id ? await db.wallets.get(input.id) : undefined;
   const now = stamp();
   const row: LocalWallet = {
     id: existing?.id ?? uuidv7(), tripId: input.tripId, name: input.name.trim().slice(0, 60), holderMemberId: input.holderMemberId,
-    currency: input.currency, version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
+    currency: input.currency, kind: input.kind ?? existing?.kind ?? "debit",
+    last4: input.last4 && /^\d{4}$/.test(input.last4) ? input.last4 : null,
+    version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
   };
   await commit([{ entity: "wallet", row }]);
   return row.id;

@@ -13,7 +13,7 @@ import { convertMinor, formatMoney, normaliseRate, parseAmount, rateFromAmounts,
 import { describeExpenseChange } from "@/lib/ledger/history";
 import { walletState } from "@/lib/ledger/wallets";
 import type { LocalTopup, LocalWallet } from "@/lib/local/types";
-import { CreditCard, ListChecks } from "lucide-react";
+import { Banknote, CreditCard, ListChecks, Smartphone } from "lucide-react";
 import { ItemsEditor } from "./ItemsEditor";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
 import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
@@ -39,6 +39,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   const [date, setDate] = useState(todayLocal());
   const [payer, setPayer] = useState(owner?.id ?? "");
   const [walletId, setWalletId] = useState<string | null>(null);
+  const [payMethod, setPayMethod] = useState<"cash" | "upi" | "card" | "other" | null>(null);
   const [mode, setMode] = useState<SplitMode>("equal");
   const [equalIds, setEqualIds] = useState<string[]>([]);
   const [exact, setExact] = useState<Record<string, string>>({});
@@ -69,6 +70,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       setDate(expense.localDate);
       setPayer(expense.payerMemberId);
       setWalletId(expense.walletId ?? null);
+      setPayMethod(expense.payMethod ?? (expense.walletId ? "card" : null));
       setNotes(expense.notes ?? "");
       setRateOverride(expense.fxMethod === "manual" ? expense.fxRate : "");
       setCharged("");
@@ -90,6 +92,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       const lastCard = lastExpense?.walletId ? wallets.find((w) => w.id === lastExpense.walletId) : undefined;
       setWalletId(lastCard?.id ?? null);
       setPayer(lastCard?.holderMemberId ?? owner?.id ?? "");
+      setPayMethod(lastCard ? "card" : lastExpense?.payMethod && lastExpense.payMethod !== "card" ? lastExpense.payMethod : null);
       setNotes("");
       setRateOverride("");
       setCharged("");
@@ -188,6 +191,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       fxMethod: rate.method,
       fxRefRate: refRate,
       walletId: wallet ? wallet.id : null,
+      payMethod: wallet ? "card" : payMethod,
       payerMemberId: wallet ? wallet.holderMemberId : payer,
       split: spec,
       notes: notes.trim() || null,
@@ -312,14 +316,27 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
 
       <p className="label">Paid by</p>
       <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
-        {wallets.map((w) => (
-          <button key={w.id} type="button" className="chip" aria-pressed={walletId === w.id} onClick={() => { setWalletId(w.id); setPayer(w.holderMemberId); }}>
-            <CreditCard size={16} /> {w.name}
+        {members.map((m) => (
+          <button key={m.id} type="button" className="chip" aria-pressed={payer === m.id} onClick={() => {
+            setPayer(m.id);
+            // A card belongs to its owner: switching who paid drops a card that isn't theirs.
+            if (wallet && wallet.holderMemberId !== m.id) { setWalletId(null); setPayMethod(null); }
+          }}>
+            <Avatar name={m.displayName} id={m.id} size={22} /> {m.isOwner ? "You" : m.displayName}
           </button>
         ))}
-        {members.map((m) => (
-          <button key={m.id} type="button" className="chip" aria-pressed={!walletId && payer === m.id} onClick={() => { setWalletId(null); setPayer(m.id); }}>
-            <Avatar name={m.displayName} id={m.id} size={22} /> {m.isOwner ? "You" : m.displayName}
+      </div>
+      <p className="label">Paid with</p>
+      <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1">
+        <button type="button" className="chip" aria-pressed={!walletId && payMethod === "cash"} onClick={() => { setWalletId(null); setPayMethod(payMethod === "cash" ? null : "cash"); }}>
+          <Banknote size={16} /> Cash
+        </button>
+        <button type="button" className="chip" aria-pressed={!walletId && payMethod === "upi"} onClick={() => { setWalletId(null); setPayMethod(payMethod === "upi" ? null : "upi"); }}>
+          <Smartphone size={16} /> UPI
+        </button>
+        {wallets.filter((w) => w.holderMemberId === payer).map((w) => (
+          <button key={w.id} type="button" className="chip" aria-pressed={walletId === w.id} onClick={() => { setWalletId(w.id); setPayMethod("card"); }}>
+            <CreditCard size={16} /> {w.name}{w.last4 ? ` ••${w.last4}` : ""}
           </button>
         ))}
       </div>

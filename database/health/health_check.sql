@@ -13,6 +13,7 @@ tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when exists (select 1 from information_schema.columns where table_schema='public' and table_name='wallets' and column_name='kind') then 8
     when exists (select 1 from information_schema.columns where table_schema='public' and table_name='trips' and column_name='closed_at') then 7
     when to_regclass('public.topups') is not null and to_regclass('public.payment_claims') is not null then 6
     when to_regclass('public.payment_claims') is not null and to_regprocedure('public.nl_schema_version()') is not null then 5
@@ -25,8 +26,8 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 7 then 'PASS' else 'FAIL' end as status,
-         case when v = 7 then 'Database is on version 7 (001–007 all run)'
+         case when v = 8 then 'PASS' else 'FAIL' end as status,
+         case when v = 8 then 'Database is on version 8 (001–008 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),

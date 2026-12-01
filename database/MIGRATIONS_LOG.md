@@ -13,6 +13,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 005_payment_claims.sql | Friends' "I've paid" claims that you confirm | [ ] |
 | 006_shared_cards.sql | Shared cards (pooled money) and their top-ups | [ ] |
 | 007_close_trip.sql | Closing and reopening a trip | [ ] |
+| 008_card_types.sql | Card types (debit, credit, forex), last 4 digits only, how each spend was paid | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 
