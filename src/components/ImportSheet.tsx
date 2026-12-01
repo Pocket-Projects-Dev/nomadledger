@@ -38,7 +38,7 @@ export function ImportSheet({ open, onClose, trip, members, wallets, topups, exp
     const cardRate = wallet ? walletState(wallet, topups, expenses, trip.baseCurrency).cardRate : null;
     let added = 0; let skipped = 0;
     for (const r of picked) {
-      const fx = await pickRate({ currency: r.currency, baseCurrency: trip.baseCurrency, date: r.date, cardCurrency: wallet?.currency, cardRate });
+      const fx = await pickRate({ currency: r.currency, baseCurrency: trip.baseCurrency, date: r.date, cardCurrency: wallet?.currency, cardRate, feeBps: wallet?.fxFeeBps ?? null });
       if (!fx) { skipped++; continue; }
       await saveExpense({
         tripId: trip.id, title: r.description, category: guessCategory(r.description), localDate: r.date, originalAmount: r.minor.toString(),

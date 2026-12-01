@@ -30,7 +30,7 @@ export function QuickAdd({ trip, members, wallets, topups, expenses, lastCurrenc
     const date = todayLocal();
     const wallet = d.walletId ? wallets.find((w) => w.id === d.walletId) : undefined;
     const cardRate = wallet ? walletState(wallet, topups, expenses, trip.baseCurrency).cardRate : null;
-    const fx = await pickRate({ currency: d.currency, baseCurrency: trip.baseCurrency, date, cardCurrency: wallet?.currency, cardRate });
+    const fx = await pickRate({ currency: d.currency, baseCurrency: trip.baseCurrency, date, cardCurrency: wallet?.currency, cardRate, feeBps: wallet?.fxFeeBps ?? null });
     if (!fx) { toast(`No ${d.currency} rate saved on this phone yet. Use + to enter the rate.`); return; }
     const id = await saveExpense({
       tripId: trip.id, title: d.title, category: d.category, localDate: date, originalAmount: d.minor.toString(), originalCurrency: d.currency,

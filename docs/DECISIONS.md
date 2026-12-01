@@ -32,6 +32,8 @@
 | 2026-11-30 | Cards store only type, name, owner, currency and the last 4 digits (checked in the database) | Keeps the app out of PCI DSS scope; last 4 is enough to tell cards apart |
 | 2026-11-30 | A card spend is always paid by the card's owner; "Paid with" lists only the payer's cards | One rule for balances, whoever's card it is |
 | 2026-11-30 | Credit cards can't be topped up (enforced on the server) | A top-up to a credit card would be a bill payment, not pooled money |
+| 2026-11-30 | Card forex fee stored as basis points with GST folded in; foreign spends use official rate × (1 + fee) | Matches the bank debit; the official rate is kept beside it so the fee shows as markup |
+| 2026-11-30 | Rate priority: your typed rate or charged amount, then a forex card's load rate, then official rate + card fee, then the official rate | The most specific evidence of what the money really cost wins |
 | 2026-11-30 | Shared card = a holder plus top-ups. A friend's top-up posts like a payment to the holder; card spends are expenses paid by the holder | Pooled money without changing the split model; leftover card money is simply with the holder, so normal settle-up covers it |
 | 2026-11-30 | Card spends in the card's currency default to the load rate worked out from top-ups | That's what the money actually cost; the official rate is still kept to show the markup |
 | 2026-11-30 | Card holder and currency are fixed once it has top-ups (enforced on the server) | Changing them later would silently change the meaning of every top-up |

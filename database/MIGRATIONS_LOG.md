@@ -14,6 +14,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 006_shared_cards.sql | Shared cards (pooled money) and their top-ups | [ ] |
 | 007_close_trip.sql | Closing and reopening a trip | [ ] |
 | 008_card_types.sql | Card types (debit, credit, forex), last 4 digits only, how each spend was paid | [ ] |
+| 009_card_forex_fee.sql | Forex fee per card (with optional GST) | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 

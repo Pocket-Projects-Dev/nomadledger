@@ -5,6 +5,7 @@ import { coalesce, entityKeyOf, type OutboxRecord } from "../sync/outbox";
 import { computeExpense } from "../sync/compute";
 import { localFromRow } from "./rows";
 import { ensureRate } from "../fx/client";
+import { withFee } from "../fx/fee";
 import { buildBackup, type Backup } from "./backup";
 import type { SplitSpec } from "../ledger/split";
 import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types";
@@ -44,7 +45,7 @@ const expenseData = (e: LocalExpense) => ({
   fxRateDate: e.fxRateDate, fxMethod: e.fxMethod, fxRefRate: e.fxRefRate ?? null, walletId: e.walletId ?? null, payMethod: e.payMethod ?? null, payerMemberId: e.payerMemberId,
   split: e.split, notes: e.notes, baseAmount: e.baseAmount, shares: e.shares,
 });
-const walletData = (w: LocalWallet) => ({ tripId: w.tripId, name: w.name, holderMemberId: w.holderMemberId, currency: w.currency, kind: w.kind ?? "debit", last4: w.last4 ?? null });
+const walletData = (w: LocalWallet) => ({ tripId: w.tripId, name: w.name, holderMemberId: w.holderMemberId, currency: w.currency, kind: w.kind ?? "debit", last4: w.last4 ?? null, fxFeeBps: w.fxFeeBps ?? null });
 const topupData = (t: LocalTopup) => ({
   tripId: t.tripId, walletId: t.walletId, memberId: t.memberId, amount: t.amount, loadedAmount: t.loadedAmount,
   localDate: t.localDate, note: t.note,
@@ -276,6 +277,17 @@ export async function refreshRates(tripId: string): Promise<{ updated: number; f
   for (const e of rows) {
     const r = await ensureRate(e.originalCurrency, trip.baseCurrency, e.localDate);
     if (!r || r.method !== "daily") { failed++; continue; }
+    const fee = e.walletId ? (await db.wallets.get(e.walletId))?.fxFeeBps ?? 0 : 0;
+    if (e.fxMethod === "provisional" && fee > 0) {
+      await saveExpense({
+        id: e.id, tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
+        originalAmount: e.originalAmount, originalCurrency: e.originalCurrency,
+        fxRate: withFee(r.rate, fee), fxRateDate: r.rateDate, fxMethod: "manual", fxRefRate: r.rate,
+        walletId: e.walletId ?? null, payMethod: e.payMethod ?? null, payerMemberId: e.payerMemberId, split: e.split, notes: e.notes,
+      });
+      updated++;
+      continue;
+    }
     const official = e.fxMethod === "provisional";
     await saveExpense({
       id: e.id, tripId: e.tripId, title: e.title, category: e.category, localDate: e.localDate,
@@ -317,6 +329,7 @@ export async function setSettlementDeleted(id: string, deleted: boolean): Promis
 
 export async function saveWallet(input: {
   id?: string; tripId: string; name: string; holderMemberId: string; currency: string; kind?: "debit" | "credit" | "forex"; last4?: string | null;
+  fxFeeBps?: number | null;
 }): Promise<string> {
   const db = getDb();
   const existing = input.id ? await db.wallets.get(input.id) : undefined;
@@ -325,6 +338,7 @@ export async function saveWallet(input: {
     id: existing?.id ?? uuidv7(), tripId: input.tripId, name: input.name.trim().slice(0, 60), holderMemberId: input.holderMemberId,
     currency: input.currency, kind: input.kind ?? existing?.kind ?? "debit",
     last4: input.last4 && /^\d{4}$/.test(input.last4) ? input.last4 : null,
+    fxFeeBps: input.fxFeeBps === undefined ? existing?.fxFeeBps ?? null : input.fxFeeBps,
     version: existing?.version ?? 0, deleted: false, createdAt: existing?.createdAt ?? now, updatedAt: now,
   };
   await commit([{ entity: "wallet", row }]);

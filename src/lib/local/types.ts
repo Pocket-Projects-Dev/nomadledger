@@ -88,6 +88,8 @@ export type LocalWallet = {
   kind?: CardKind;
   /** Only ever the last four digits. Full card numbers are never stored. */
   last4?: string | null;
+  /** Foreign-transaction fee in basis points (413 = 4.13%), GST included if chosen. */
+  fxFeeBps?: number | null;
   version: number;
   deleted: boolean;
   createdAt: string;

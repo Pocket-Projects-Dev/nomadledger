@@ -6,10 +6,11 @@ import { walletState } from "@/lib/ledger/wallets";
 import type { LocalExpense, LocalMember, LocalTopup, LocalTrip, LocalWallet } from "@/lib/local/types";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
+import { effectiveBps, feeLabel } from "@/lib/fx/fee";
 import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 
 const KIND_LABEL = { debit: "Debit", credit: "Credit", forex: "Forex" } as const;
-const cardLabel = (w: LocalWallet) => `${KIND_LABEL[w.kind ?? "debit"]}${w.last4 ? ` ••${w.last4}` : ""}`;
+const cardLabel = (w: LocalWallet) => `${KIND_LABEL[w.kind ?? "debit"]}${w.last4 ? ` ••${w.last4}` : ""}${w.fxFeeBps ? ` · ${feeLabel(w.fxFeeBps)} forex fee` : ""}`;
 
 const trimZeros = (v: string) => (v.includes(".") ? v.replace(/\.?0+$/, "") : v);
 
@@ -154,19 +155,26 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
   const [currency, setCurrency] = useState(trip.baseCurrency);
   const [kind, setKind] = useState<"debit" | "credit" | "forex">("debit");
   const [last4, setLast4] = useState("");
+  const [fee, setFee] = useState("");
+  const [gst, setGst] = useState(false);
   const [busy, submit] = useSubmit();
 
   useEffect(() => {
     if (!open) return;
     setKind(wallet?.kind ?? "debit");
     setLast4(wallet?.last4 ?? "");
+    setFee(wallet?.fxFeeBps ? String(wallet.fxFeeBps / 100) : "");
+    setGst(false);
     setName(wallet?.name ?? "");
     setHolder(wallet?.holderMemberId ?? owner?.id ?? "");
     setCurrency(wallet?.currency ?? trip.baseCurrency);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = () => submit(async () => {
-    await saveWallet({ id: wallet?.id, tripId: trip.id, name: name.trim() || `${KIND_LABEL[kind]} card`, holderMemberId: holder, currency, kind, last4: last4 || null });
+    await saveWallet({
+      id: wallet?.id, tripId: trip.id, name: name.trim() || `${KIND_LABEL[kind]} card`, holderMemberId: holder, currency, kind, last4: last4 || null,
+      fxFeeBps: fee.trim() ? effectiveBps(fee, gst) : null,
+    });
     toast(wallet ? "Card saved" : kind === "credit" ? "Card added. Pick it under “Paid with” when you log a spend." : "Card added. Pick it under “Paid with”, and add top-ups if friends chip in.");
     onClose();
   });
@@ -178,7 +186,7 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
 
   return (
     <Sheet open={open} onClose={onClose} title={wallet ? "Edit card" : "Shared card"}
-      footer={<button className="btn btn-primary w-full" disabled={!holder || busy || (last4.length > 0 && last4.length !== 4)} onClick={() => void save()}>{wallet ? "Save" : "Add card"}</button>}>
+      footer={<button className="btn btn-primary w-full" disabled={!holder || busy || (last4.length > 0 && last4.length !== 4) || (fee.trim() !== "" && effectiveBps(fee, gst) === null)} onClick={() => void save()}>{wallet ? "Save" : "Add card"}</button>}>
       <div className="mb-4">
         <Segmented<"debit" | "credit" | "forex"> label="Card type" value={kind} onChange={(v) => { if (!hasTopups) setKind(v); }}
           options={[{ value: "debit", label: "Debit" }, { value: "credit", label: "Credit" }, { value: "forex", label: "Forex" }]} />
@@ -189,6 +197,18 @@ function WalletSheet({ open, onClose, trip, members, wallet, hasTopups }: {
       <input id="w-last4" className="field num" inputMode="numeric" autoComplete="off" maxLength={4} value={last4}
         onChange={(e) => setLast4(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="4417" />
       <p className="mt-1 text-[13px] text-muted">Only the last 4, to tell your cards apart. Never enter the full number, expiry or CVV: NomadLedger doesn&apos;t store them.</p>
+      <label className="label mt-4" htmlFor="w-fee">Forex fee on foreign spends (%)</label>
+      <input id="w-fee" className="field num" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d.]/g, ""))}
+        placeholder={kind === "forex" ? "0" : "3.5"} />
+      <label className="mt-2 flex items-center gap-2 text-[14px]">
+        <input type="checkbox" className="size-5 accent-[var(--brand)]" checked={gst} onChange={(e) => setGst(e.target.checked)} />
+        Add 18% GST on the fee (Indian cards)
+      </label>
+      <p className="mt-1 text-[13px] text-muted">
+        {fee.trim() && effectiveBps(fee, gst) !== null
+          ? `Foreign spends on this card will use the official rate + ${feeLabel(effectiveBps(fee, gst)!)}.`
+          : "Most Indian debit and credit cards charge 2–3.5% plus GST abroad; forex cards usually 0. Check your card's fee schedule."}
+      </p>
       <label className="label mt-4" htmlFor="w-holder">Whose card</label>
       <select id="w-holder" className="field" value={holder} disabled={hasTopups} onChange={(e) => setHolder(e.target.value)}>
         {members.map((m) => <option key={m.id} value={m.id}>{m.isOwner ? "You" : m.displayName}</option>)}

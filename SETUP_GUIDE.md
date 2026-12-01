@@ -33,7 +33,7 @@ Dashboard menu names can shift slightly over time. If a label doesn't match exac
 ### 2b. Run the SQL files, in order
 1. Open **SQL Editor** in the left sidebar and click **New query**.
 2. Open `database/migrations/001_schema.sql`, copy all of it, paste it into the SQL Editor, and click **Run**. You should see "Success. No rows returned".
-3. Do the same for `002_security.sql`, `003_sync_function.sql`, `004_budgets_fx_cost_sync_order.sql`, `005_payment_claims.sql`, `006_shared_cards.sql`, `007_close_trip.sql` and `008_card_types.sql`.
+3. Do the same for `002_security.sql`, `003_sync_function.sql`, `004_budgets_fx_cost_sync_order.sql`, `005_payment_claims.sql`, `006_shared_cards.sql`, `007_close_trip.sql`, `008_card_types.sql` and `009_card_forex_fee.sql`.
 4. Paste `database/health/health_check.sql` and run it. Nothing should say **FAIL**.
 5. Tick them off in `database/MIGRATIONS_LOG.md`.
 

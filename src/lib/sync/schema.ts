@@ -73,6 +73,7 @@ export const WalletDataSchema = z.object({
   kind: z.enum(["debit", "credit", "forex"]).optional(),
   // Only the last four digits, ever.
   last4: z.string().regex(/^\d{4}$/).nullable().optional(),
+  fxFeeBps: z.number().int().min(0).max(2000).nullable().optional(),
 });
 
 export const TopupDataSchema = z.object({

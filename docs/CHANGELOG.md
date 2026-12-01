@@ -1,5 +1,18 @@
 # Changelog
 
+## v7 · 30 Nov 2026 · Forex fee per card
+
+**Run first:** `database/migrations/009_card_forex_fee.sql` in Supabase, then `database/health/health_check.sql` (expect "version 9" and no FAIL).
+**Files to delete by hand:** none.
+
+- **Forex fee on any card.** When adding or editing a card, set its foreign-transaction fee, for example 3.5%. Tick **Add 18% GST on the fee** for Indian cards and 3.5% becomes 4.13%.
+- **Foreign spends on that card** use the official daily rate plus the fee, so the rupee amount matches what the bank debits. The form says "Includes HDFC Regalia's 4.13% forex fee".
+  - Typing what the card actually charged, or your own rate, still overrides it.
+  - A forex card's load rate from top-ups still takes priority for spends in its own currency.
+- **Offline:** the fee is applied to the saved rate, and "Use official rates" later swaps in the official rate plus the fee.
+- **Insights → What forex really cost → By card** now shows each card's fee as markup, so you can see which card is cheapest to use abroad.
+- Quick add and statement import apply the fee too.
+
 ## v6 · 30 Nov 2026 · Cards and how you paid
 
 **Run first:** `database/migrations/008_card_types.sql` in Supabase, then `database/health/health_check.sql` (expect "version 8" and no FAIL).

@@ -15,6 +15,7 @@ import { walletState } from "@/lib/ledger/wallets";
 import type { LocalTopup, LocalWallet } from "@/lib/local/types";
 import { Banknote, CreditCard, ListChecks, Smartphone } from "lucide-react";
 import { ItemsEditor } from "./ItemsEditor";
+import { feeLabel, withFee } from "@/lib/fx/fee";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
 import { Avatar, Money, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { CATEGORIES, categoryOf } from "./categories";
@@ -123,6 +124,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
 
   // Paying with a shared card in its own currency: the real cost is what you paid to load it.
   const wallet = walletId ? wallets.find((w) => w.id === walletId) ?? null : null;
+  const feeBps = wallet?.fxFeeBps ?? 0;
   const cardRate = useMemo(() => (wallet && wallet.currency === currency && currency !== trip.baseCurrency
     ? walletState(wallet, topups, expenses, trip.baseCurrency).cardRate : null), [wallet, currency, topups, expenses, trip.baseCurrency]);
 
@@ -138,8 +140,12 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
     if (cardRate) {
       try { return { value: normaliseRate(cardRate), method: "manual", date }; } catch { /* fall through */ }
     }
+    // Paid with a card that charges a forex fee: the day's rate plus the fee.
+    if (fx && feeBps > 0 && fx.method !== "same") {
+      return { value: withFee(fx.rate, feeBps), method: fx.method === "provisional" ? "provisional" : "manual", date: fx.rateDate };
+    }
     return fx ? { value: fx.rate, method: fx.method, date: fx.rateDate } : null;
-  }, [foreign, charged, original, currency, trip.baseCurrency, rateOverride, cardRate, fx, date]);
+  }, [foreign, charged, original, currency, trip.baseCurrency, rateOverride, cardRate, fx, date, feeBps]);
   const usingCardRate = !!cardRate && !charged && !rateOverride;
 
   const spec: SplitSpec = useMemo(() => {
@@ -286,6 +292,9 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
           )}
           {rateInvalid ? <p className="mt-1 text-danger">Check the rate: digits and one dot, like 83.25.</p> : null}
           {usingCardRate ? <p className="mt-1 text-muted">Using {wallet?.name}&apos;s load rate from your top-ups.</p> : null}
+          {!usingCardRate && !charged && !rateOverride && feeBps > 0 && fx ? (
+            <p className="mt-1 text-muted">Includes {wallet?.name}&apos;s {feeLabel(feeBps)} forex fee on the official rate.</p>
+          ) : null}
           {markup && markup.pct > 0.05 ? (
             <p className="mt-1 text-owe">Card markup {markup.pct}%: {formatMoney(markup.cost, trip.baseCurrency)} more than the official rate.</p>
           ) : null}

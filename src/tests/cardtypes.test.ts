@@ -42,3 +42,14 @@ test("a top-up on a credit card is refused with a plain reason", async () => {
   assert.equal(res.results[0].status, "rejected");
   assert.match(res.results[0].error ?? "", /Credit cards aren't topped up/);
 });
+
+test("card forex fee: rate maths and GST", async () => {
+  const { withFee, effectiveBps, feeLabel } = await import("../lib/fx/fee.ts");
+  assert.equal(withFee("83.2", 413), "86.63616");
+  assert.equal(withFee("83.2", 0), "83.2");
+  assert.equal(effectiveBps("3.5", true), 413);
+  assert.equal(effectiveBps("2", false), 200);
+  assert.equal(effectiveBps("abc", false), null);
+  assert.equal(effectiveBps("25", false), null);
+  assert.deepEqual([feeLabel(413), feeLabel(350), feeLabel(200)], ["4.13%", "3.5%", "2%"]);
+});

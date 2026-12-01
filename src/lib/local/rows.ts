@@ -95,6 +95,7 @@ export function walletFromRow(r: Record<string, unknown>): LocalWallet {
     id: str(r.id), tripId: str(r.trip_id), name: str(r.name), holderMemberId: str(r.holder_member_id),
     currency: str(r.currency), version: num(r.version), deleted: !!r.deleted, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
     kind: ((s(r.kind) ?? "debit") as LocalWallet["kind"]), last4: s(r.last4),
+    fxFeeBps: r.fx_fee_bps === null || r.fx_fee_bps === undefined ? null : num(r.fx_fee_bps),
   };
 }
 
