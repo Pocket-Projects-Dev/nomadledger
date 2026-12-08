@@ -1,5 +1,26 @@
 # Changelog
 
+## v12 · 9 Dec 2026 · Calendar, area routes, Drive backups
+
+**Run first:** nothing. No database change (still version 12).
+**Files to delete by hand:** none.
+**Vercel:** nothing new needed. Optional `NEXT_PUBLIC_SUPABASE_GOOGLE_LOGIN=1` only if you turn Google sign-in back on in Supabase.
+
+### Sign-in
+- "Continue with Google" is hidden (Google sign-in is off in Supabase, so it only led to an error). Email codes work as before. If Supabase ever says "provider is not enabled", the app now says so in plain words.
+
+### Itinerary
+- **Calendar** button on every stay: opens Google Calendar with the stay filled in, check-in to check-out times read from the stay's note, address, booking details and map link. On your Plan and friends' pages.
+- **Add the trip to your calendar**: one calendar file with every stay (and stops with no stay as all-day), for Apple Calendar, Google Calendar or Outlook.
+- **Route** on each area: Google Maps directions from the stay through that area's pinned places, nearest first. On your Plan and friends' pages.
+
+### Google Drive
+- After each sync, **Backups/** in the trip folder gets a **Google Sheet of the trip's expenses**, payments and balances, plus your **whole-account backup file**. Both are updated in place (Drive keeps old versions). Links on the Drive card. Backups/ is inside the top folder, so it's never shared.
+- **Folders to share** now shows whose folder you've shared and how many files each person has added.
+
+### Untouched
+- Money code, the ledger, `nl_apply_op`, `nl_apply_plan_op`, migrations 001–012, the service worker and `package-lock.json`.
+
 ## v11 · 8 Dec 2026 · Google Drive sync
 
 **Run first:** `database/migrations/012_drive_sync.sql` in Supabase, then `database/health/health_check.sql` (expect "version 12" and no FAIL).

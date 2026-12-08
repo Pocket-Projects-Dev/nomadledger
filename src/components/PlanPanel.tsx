@@ -10,7 +10,8 @@ import { ACCEPT, fileHref, forgetPlanFile, guessPerson, prepareFile, sizeText, u
 import { usePersonalKeys } from "@/lib/share/personal";
 import type { LocalMember, LocalPlanCheck, LocalPlanItem, LocalTrip, PackScope } from "@/lib/local/types";
 import { Avatar, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
-import { FileRow, MapPreview, NoteText, OnlyBadge, StayView, TickButton, TodayCard, chip, useOnline } from "./PlanBits";
+import { AreaRouteLink, FileRow, MapPreview, NoteText, OnlyBadge, StayView, TickButton, TodayCard, TripCalendarButton, chip, useOnline } from "./PlanBits";
+import { saveTextFile } from "@/lib/share/device";
 import { PinMap, PlanSearch } from "./PlanTools";
 import { DriveCard } from "./DriveCard";
 import { distanceKm } from "@/lib/plan/geo";
@@ -146,6 +147,7 @@ export function PlanPanel({ trip, members, items, checks }: {
       {view === "itinerary" ? (
         <>
           {route ? <a className="btn btn-quiet w-full" href={route} target="_blank" rel="noreferrer"><Route size={16} /> The whole route in Google Maps</a> : null}
+          <TripCalendarButton tripName={trip.name} stops={bases} stayOf={stayOf} save={saveTextFile} />
           {bases.map((b) => {
             const stay = stayOf(b.id);
             const places = under(b.id, "place");
@@ -164,7 +166,7 @@ export function PlanPanel({ trip, members, items, checks }: {
                 {b.note ? <NoteText text={b.note} className="mt-2 text-[14px] text-muted" /> : null}
 
                 {stay ? (
-                  <StayView stay={stay} base={b} onEdit={() => setDraft(stay)} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} />
+                  <StayView stay={stay} base={b} tripName={trip.name} onEdit={() => setDraft(stay)} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} />
                 ) : (
                   <button className="mt-3 flex w-full items-center gap-2 rounded-xl border border-dashed border-line px-3 py-2.5 text-[14px] text-brand"
                     onClick={() => setDraft({ kind: "stay", parentId: b.id, startsOn: b.startsOn, endsOn: b.endsOn })}>
@@ -172,9 +174,14 @@ export function PlanPanel({ trip, members, items, checks }: {
                   </button>
                 )}
 
-                {areas.map((area) => (
+                {areas.map((area) => {
+                  const pins = places.filter((p) => (p.area ?? b.title) === area).map(pinOf).filter((p): p is Pin => !!p);
+                  const routeHere = <AreaRouteLink stay={stay ? pinOf(stay) : null} places={pins} />;
+                  return (
                   <div key={area}>
-                    {areas.length > 1 || area !== b.title ? <p className="mt-4 mb-1 text-[13px] font-semibold text-muted">{area}</p> : <div className="mt-3" />}
+                    {areas.length > 1 || area !== b.title
+                      ? <p className="mt-4 mb-1 flex flex-wrap items-baseline justify-between gap-x-2 text-[13px] font-semibold text-muted"><span>{area}</span>{routeHere}</p>
+                      : <div className="mt-3">{routeHere}</div>}
                     <ul>
                       {places.filter((p) => (p.area ?? b.title) === area).map((p) => (
                         <PlaceRow key={p.id} item={p} done={doneBy(p.id).length > 0} by={doneBy(p.id).map(nameOf)} addedBy={p.addedBy ? nameOf(p.addedBy) : null}
@@ -182,7 +189,8 @@ export function PlanPanel({ trip, members, items, checks }: {
                       ))}
                     </ul>
                   </div>
-                ))}
+                  );
+                })}
                 <QuickAddRow placeholder={`Add a place in ${b.title}`} onAdd={(title) => savePlanItem({ tripId: trip.id, kind: "place", parentId: b.id, area: areas.length === 1 ? areas[0] : b.title, title })} />
               </section>
             );

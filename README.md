@@ -12,7 +12,8 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - A trip plan: itinerary, stays with maps, packing list and documents (real PDFs and photos, some only for one person). Friends tick things off and add ideas from their link, offline too
 - Search across the whole trip (works offline), plus OpenStreetMap place search; Google map previews (online); an offline pin map with your GPS position
 - Live sync: friends' pages update by themselves; changes made with no signal send when they're back online
-- Optional two-way Google Drive sync for documents: a folder per person, files friends drop in Drive show up as documents only they can open (off until you add the Google settings in Vercel)
+- Optional two-way Google Drive sync for documents: a folder per person, files friends drop in Drive show up as documents only they can open (off until you add the Google settings in Vercel). Each sync also keeps a Google Sheet of expenses and a backup file in your Drive
+- Itinerary to calendar (each stay as a Google Calendar event, or the whole trip as one calendar file) and a Google Maps route for each area, nearest place first
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
 - Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
 - Your own backup file, and a free keep-alive so the database never pauses mid-trip

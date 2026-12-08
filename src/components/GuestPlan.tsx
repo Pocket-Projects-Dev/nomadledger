@@ -8,7 +8,8 @@ import { pinLink, pinOf, routeLink, type Pin } from "@/lib/plan/pins";
 import { guestFileHref } from "@/lib/plan/fileinfo";
 import type { LocalPlanItem } from "@/lib/local/types";
 import { applyQueue, enqueue, queueKey, readQueue, writeQueue, type Queued } from "@/lib/plan/guestQueue";
-import { FileRow, NoteText, OnlyBadge, StayView, TickButton, TodayCard, chip } from "./PlanBits";
+import { AreaRouteLink, FileRow, NoteText, OnlyBadge, StayView, TickButton, TodayCard, TripCalendarButton, chip } from "./PlanBits";
+import { saveTextFile } from "@/lib/share/device";
 import { PinMap, PlanSearch } from "./PlanTools";
 import { Search as SearchIcon } from "lucide-react";
 
@@ -265,6 +266,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
       {view === "itinerary" || views.length === 1 ? (
         <div className="space-y-3">
           {route ? <a className="btn btn-quiet w-full" href={route} target="_blank" rel="noreferrer"><Route size={16} /> The whole route in Google Maps</a> : null}
+          <TripCalendarButton tripName={tripName} stops={bases} stayOf={stayOf} save={saveTextFile} />
           {bases.map((b) => {
             const stay = stayOf(b.id);
             const places = under(b.id, "place");
@@ -275,10 +277,15 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
                 <p className="display text-[18px] font-bold">{b.title}{now ? <span className="ml-2 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 align-middle text-[12px] font-semibold text-brand">Now</span> : null}</p>
                 <p className="text-[13px] text-muted">{stopDates(b)}</p>
                 {b.note ? <NoteText text={b.note} className="mt-2 text-[14px] text-muted" /> : null}
-                {stay ? <StayView stay={stay} base={b} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} /> : null}
-                {areas.map((area) => (
+                {stay ? <StayView stay={stay} base={b} tripName={tripName} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} /> : null}
+                {areas.map((area) => {
+                  const pins = places.filter((p) => (p.area ?? b.title) === area).map(pinOf).filter((p): p is Pin => !!p);
+                  const routeHere = <AreaRouteLink stay={stay ? pinOf(stay) : null} places={pins} />;
+                  return (
                   <div key={area}>
-                    {areas.length > 1 || area !== b.title ? <p className="mb-1 mt-4 text-[13px] font-semibold text-muted">{area}</p> : <div className="mt-3" />}
+                    {areas.length > 1 || area !== b.title
+                      ? <p className="mb-1 mt-4 flex flex-wrap items-baseline justify-between gap-x-2 text-[13px] font-semibold text-muted"><span>{area}</span>{routeHere}</p>
+                      : <div className="mt-3">{routeHere}</div>}
                     <ul>
                       {places.filter((p) => (p.area ?? b.title) === area).map((p) => {
                         const pin = pinOf(p);
@@ -290,7 +297,8 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
                       })}
                     </ul>
                   </div>
-                ))}
+                  );
+                })}
                 {meId ? <AddRow placeholder={`Add a place in ${b.title}`} onAdd={(t) => add("place", t, b.id, areas.length === 1 ? areas[0] : null)} /> : null}
               </div>
             );
@@ -359,7 +367,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
             <div className="card p-4">
               <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
               {route ? <a className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={route} target="_blank" rel="noreferrer"><Route size={15} /> Route through all stays</a> : null}
-              {stays.map(({ s, b }) => <StayView key={s.id} stay={s} base={b} showBase defaultOpen fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />)}
+              {stays.map(({ s, b }) => <StayView key={s.id} stay={s} base={b} tripName={tripName} showBase defaultOpen fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />)}
             </div>
           ) : null}
           {groupDocs.map(docCard)}

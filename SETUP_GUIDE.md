@@ -55,6 +55,7 @@ On iPhone, a sign-in *link* opens Safari instead of the installed app. A 6-digit
 
 ### 2e. Optional: Google sign-in
 Go to **Authentication → Sign In / Providers → Google**. It needs a Google Cloud OAuth client; the Supabase page links to Google's instructions and shows the callback URL to paste there. Skip this and email codes still work.
+The sign-in screen only shows **Continue with Google** when Vercel has `NEXT_PUBLIC_SUPABASE_GOOGLE_LOGIN` = `1` (then redeploy). Turn Google off in Supabase and remove that variable together, or the button leads to an error.
 
 ### 2f. Before real trips: two settings worth knowing
 - **Email sending limit.** Supabase's built-in email sender only allows a few emails per hour. Before friends start signing in, add your own email provider under **Authentication → Emails → SMTP settings**.
@@ -177,6 +178,8 @@ Two-way sync between Plan → Docs and a Drive folder. Off until both Google set
 - It syncs when you open Docs with signal (if the last sync was over 10 minutes ago), or when you tap **Sync now**.
 - **Reconnect Drive** appears if Google stops accepting the permission (you revoked it, or changed your Google password). Documents already synced keep working.
 - **Disconnect Drive** revokes the permission at Google. Synced documents stay in the app; reconnecting later doesn't duplicate anything.
+- After each sync the app also writes two files into `Backups/` (inside the top folder, so never shared): a **Google Sheet of the trip's expenses** (the same table as Insights → spreadsheet) and your **whole-account backup file**. Both are updated in place; Drive's version history keeps older copies (right-click → File information → Manage versions). To restore, download the backup file and use Settings → Restore.
+- **Folders to share** shows, once opened, whose folder you've already shared and how many files each has.
 
 ## Updating the app later
 

@@ -5,7 +5,8 @@ const API = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 export const FOLDER = "application/vnd.google-apps.folder";
 export const SHORTCUT = "application/vnd.google-apps.shortcut";
-const FIELDS = "id,name,mimeType,md5Checksum,modifiedTime,size,parents,trashed,appProperties";
+const FIELDS = "id,name,mimeType,md5Checksum,modifiedTime,size,parents,trashed,appProperties,shared";
+export const SHEET = "application/vnd.google-apps.spreadsheet";
 
 export type DriveFile = {
   id: string;
@@ -17,6 +18,8 @@ export type DriveFile = {
   parents?: string[];
   trashed?: boolean;
   appProperties?: Record<string, string>;
+  /** Shared with anyone (Drive sets it; not filled in shared drives). */
+  shared?: boolean;
 };
 
 /** Google Docs, Sheets, Slides and Drawings come out as PDF. Other Google types can't be exported to PDF. */
@@ -100,6 +103,12 @@ export function driveApi(accessToken: string, f: Fetch = fetch) {
     /** Everything directly inside a folder that isn't in the bin. */
     listChildren: (folderId: string) => list(`'${q(folderId)}' in parents and trashed = false`),
 
+    /** Every file (not folder) directly inside any of these folders, in one listing. */
+    listIn: (folderIds: string[]) =>
+      folderIds.length
+        ? list(`(${folderIds.map((id) => `'${q(id)}' in parents`).join(" or ")}) and trashed = false and mimeType != '${FOLDER}'`)
+        : Promise.resolve([] as DriveFile[]),
+
     /** Folders this app made for a trip, found by the tags it put on them (works after a reconnect). */
     findTagged: (props: Record<string, string>) =>
       list([`mimeType = '${FOLDER}'`, "trashed = false", ...Object.entries(props).map(([k, v]) => `appProperties has { key='${q(k)}' and value='${q(v)}' }`)].join(" and ")),
@@ -134,9 +143,10 @@ export function driveApi(accessToken: string, f: Fetch = fetch) {
       return readCapped(res);
     },
 
-    async upload(meta: { name: string; mimeType: string; parentId: string; appProperties?: Record<string, string> }, bytes: Uint8Array): Promise<DriveFile> {
+    /** targetMimeType: what Drive should turn it into (e.g. a CSV into a Google Sheet). */
+    async upload(meta: { name: string; mimeType: string; parentId: string; appProperties?: Record<string, string>; targetMimeType?: string }, bytes: Uint8Array): Promise<DriveFile> {
       const boundary = `nl${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-      const head = `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: meta.name.slice(0, 200), parents: [meta.parentId], appProperties: meta.appProperties })}\r\n--${boundary}\r\ncontent-type: ${meta.mimeType}\r\n\r\n`;
+      const head = `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: meta.name.slice(0, 200), mimeType: meta.targetMimeType, parents: [meta.parentId], appProperties: meta.appProperties })}\r\n--${boundary}\r\ncontent-type: ${meta.mimeType}\r\n\r\n`;
       const body = Buffer.concat([Buffer.from(head, "utf8"), Buffer.from(bytes), Buffer.from(`\r\n--${boundary}--`, "utf8")]);
       const res = await call(`${UPLOAD}?uploadType=multipart&fields=${FIELDS}`, { method: "POST", headers: { "content-type": `multipart/related; boundary=${boundary}` }, body });
       if (!res.ok) await fail(res, "uploading");
@@ -149,7 +159,15 @@ export function driveApi(accessToken: string, f: Fetch = fetch) {
       if (!res.ok) await fail(res, "updating a file");
       return (await res.json()) as DriveFile;
     },
+
+    /** Change the app's tags on a file it made (a null value removes that tag). */
+    async setAppProperties(fileId: string, appProperties: Record<string, string | null>): Promise<void> {
+      const res = await call(`${API}/${encodeURIComponent(fileId)}?fields=id`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ appProperties }) });
+      if (!res.ok) await fail(res, "updating a file's tags");
+    },
   };
 }
 
+export const fileUrl = (f: Pick<DriveFile, "id" | "mimeType">) =>
+  f.mimeType === SHEET ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(f.id)}/edit` : `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`;
 export const folderUrl = (id: string) => `https://drive.google.com/drive/folders/${encodeURIComponent(id)}`;

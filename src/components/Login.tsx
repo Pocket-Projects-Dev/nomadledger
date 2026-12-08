@@ -3,8 +3,12 @@ import { useEffect, useState } from "react";
 import { getBrowserSupabase } from "@/lib/supabase/client";
 import { useOnline } from "./ui";
 
+/** "Continue with Google" only when Google sign-in is switched on in Supabase (set NEXT_PUBLIC_SUPABASE_GOOGLE_LOGIN=1 in Vercel). */
+const GOOGLE_SIGN_IN = process.env.NEXT_PUBLIC_SUPABASE_GOOGLE_LOGIN === "1";
+
 /** Supabase's raw auth errors, said in plain words with what to do next. */
 export function friendlyAuthError(message: string): string {
+  if (/provider is not enabled|unsupported provider/i.test(message)) return "Google sign-in is switched off. Type your email above and use the sign-in code instead.";
   const wait = message.match(/after (\d+) seconds?/i);
   if (wait) return `Wait ${wait[1]} seconds before asking for another code.`;
   if (/rate limit|too many/i.test(message)) return "Too many codes requested for now. Wait a few minutes, or use the newest code you already have.";
@@ -79,7 +83,7 @@ export function Login({ notice, variant = "page", defaultEmail = "" }: { notice?
           <button className="btn btn-primary w-full" disabled={busy || !online || !/^\S+@\S+\.\S+$/.test(email.trim())}>
             {busy ? "Sending…" : "Email me a sign-in code"}
           </button>
-          {variant === "page" ? (
+          {variant === "page" && GOOGLE_SIGN_IN ? (
             <button type="button" className="btn btn-quiet w-full" disabled={!online} onClick={() => void google()}>Continue with Google</button>
           ) : null}
         </form>

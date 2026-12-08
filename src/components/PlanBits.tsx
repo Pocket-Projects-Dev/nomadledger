@@ -4,12 +4,15 @@
  * friends' pages stay light: everything comes in as props.
  */
 import { useEffect, useState } from "react";
-import { BedDouble, Check, Download, ExternalLink, FileText, Image as ImageIcon, Lock, MapPin, Navigation, Phone, Route } from "lucide-react";
+import { BedDouble, CalendarPlus, Check, Download, ExternalLink, FileText, Image as ImageIcon, Lock, MapPin, Navigation, Phone, Route } from "lucide-react";
 import { noteParts, phoneIn, stopDates, type TodayInfo } from "@/lib/plan/format";
 import { directionsLink, embedReferrer, pinLink, pinOf } from "@/lib/plan/pins";
 import { embedFor } from "@/lib/plan/mapconfig";
 import { mapsLink } from "@/lib/plan/ids";
 import { sizeText } from "@/lib/plan/fileinfo";
+import { googleCalendarLink, icsFile, icsFileName, stayEvent, tripEvents, type Stay, type Stop } from "@/lib/plan/calendar";
+import { areaRoute } from "@/lib/plan/routes";
+import type { Pin } from "@/lib/plan/pins";
 import type { LocalPlanItem } from "@/lib/local/types";
 
 export const chip = "btn btn-quiet min-h-0 gap-1.5 bg-card px-3 py-1.5 text-[13px]";
@@ -68,14 +71,15 @@ export function MapPreview({ item, label, height = 150, zoom = 16 }: {
 }
 
 /** Where we're staying: name, address, map, and the buttons you need on arrival. */
-export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit, defaultOpen = false }: {
+export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit, defaultOpen = false, tripName }: {
   stay: LocalPlanItem; base: LocalPlanItem; showBase?: boolean; fileHref?: string | null; downloadHref?: string | null;
-  onEdit?: () => void; defaultOpen?: boolean;
+  onEdit?: () => void; defaultOpen?: boolean; tripName?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [first, ...rest] = (stay.note ?? "").split("\n");
   const phone = phoneIn(stay.note);
   const pin = pinOf(stay);
+  const cal = stayEvent(stay, base, tripName);
   const head = (
     <span className="min-w-0">
       <span className="block font-semibold">{stay.title}{showBase ? <span className="font-normal text-muted"> · {base.title}</span> : null}</span>
@@ -97,6 +101,7 @@ export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit,
           : <a className={chip} href={mapsLink(stay.title, first || base.title)} target="_blank" rel="noreferrer" aria-label={`${stay.title} on the map`}><MapPin size={14} /> Map</a>}
         {stay.url ? <a className={chip} href={stay.url} target="_blank" rel="noreferrer" aria-label="Open the booking"><ExternalLink size={14} /> Booking</a> : null}
         {fileHref ? <a className={chip} href={fileHref} target="_blank" rel="noreferrer" aria-label={`Open ${stay.fileName ?? "the booking file"}`}><FileText size={14} /> Booking PDF</a> : null}
+        {cal ? <a className={chip} href={googleCalendarLink(cal)} target="_blank" rel="noreferrer" aria-label={`Add ${stay.title} to Google Calendar`}><CalendarPlus size={14} /> Calendar</a> : null}
         {rest.length ? <button type="button" className={chip} style={{ fontSize: 13 }} aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Details"}</button> : null}
       </div>
       {open && rest.length ? <NoteText text={rest.join("\n")} className="mt-2.5 text-[13px]" /> : null}
@@ -183,5 +188,30 @@ export function TodayCard({ info, tripName, stayOf, extra, routeHref }: {
         {extra}
       </div>
     </section>
+  );
+}
+
+/** "Route" for one area: Google Maps directions from the stay through its pinned places, nearest first. */
+export function AreaRouteLink({ stay, places, className = "" }: { stay: Pin | null; places: Pin[]; className?: string }) {
+  const r = places.length ? areaRoute(stay, places) : null;
+  if (!r) return null;
+  return (
+    <a className={`inline-flex items-center gap-1 text-[13px] font-semibold text-brand ${className}`} href={r.href} target="_blank" rel="noreferrer"
+      aria-label={`Route through ${r.stops} place${r.stops === 1 ? "" : "s"} in Google Maps`}>
+      <Route size={13} /> Route{stay ? " from the stay" : ""} · {r.stops} place{r.stops === 1 ? "" : "s"}{r.left ? ` (first ${r.stops})` : ""}
+    </a>
+  );
+}
+
+/** The whole itinerary as a calendar file: stays with check-in/out times, stops without a stay as all-day. */
+export function TripCalendarButton({ tripName, stops, stayOf, save }: {
+  tripName: string; stops: Stop[]; stayOf: (id: string) => Stay | undefined; save: (name: string, text: string, mime: string) => Promise<void>;
+}) {
+  const events = tripEvents(stops, stayOf, tripName);
+  if (!events.length) return null;
+  return (
+    <button type="button" className="btn btn-quiet w-full" onClick={() => void save(icsFileName(tripName), icsFile(events, tripName), "text/calendar")}>
+      <CalendarPlus size={16} /> Add the trip to your calendar
+    </button>
   );
 }

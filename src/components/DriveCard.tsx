@@ -1,7 +1,13 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Cloud, FolderOpen, RefreshCw, Share2, TriangleAlert, Unplug } from "lucide-react";
+import { CircleCheck, Cloud, DatabaseBackup, FileSpreadsheet, FolderOpen, RefreshCw, Share2, TriangleAlert, Unplug } from "lucide-react";
 import { syncEngine } from "@/lib/sync/engine";
+import { getDb, getMeta, setMeta } from "@/lib/local/db";
+import { exportBackup } from "@/lib/local/repo";
+import { summarise } from "@/lib/ledger/summary";
+import { topupTransfers } from "@/lib/ledger/wallets";
+import { tripCsv } from "@/lib/export/csv";
+import { categoryOf } from "./categories";
 import { toast } from "./ui";
 import { chip, useOnline } from "./PlanBits";
 
@@ -14,6 +20,49 @@ type Status =
       lastSyncAt: string | null; lastError: string | null; folders: Array<{ memberId: string; name: string; url: string }>;
     };
 type Skip = { name: string; reason: string };
+type Exports = { sheetUrl?: string; backupUrl?: string; at?: string; error?: string };
+type FolderInfo = Record<string, { exists: boolean; shared: boolean; files: number }>;
+
+/**
+ * After a sync: the trip's expense sheet (the Insights CSV, as a Google Sheet) and your whole-account
+ * backup file go to Backups/ in the trip's Drive folder. Built from this phone's copy, which includes
+ * anything not yet sent to the server.
+ */
+async function pushExports(tripId: string): Promise<Exports> {
+  const db = getDb();
+  const [trip, members, expenses, settlements, wallets, topups] = await Promise.all([
+    db.trips.get(tripId),
+    db.members.where("tripId").equals(tripId).toArray(),
+    db.expenses.where("tripId").equals(tripId).toArray(),
+    db.settlements.where("tripId").equals(tripId).toArray(),
+    db.wallets.where("tripId").equals(tripId).toArray(),
+    db.topups.where("tripId").equals(tripId).toArray(),
+  ]);
+  if (!trip) return { error: "Trip not on this phone" };
+  const summary = summarise(trip, members, expenses, settlements, topupTransfers(topups, wallets));
+  const csv = tripCsv({ trip, members, expenses, settlements, wallets, topups, summary, categoryLabel: (c) => categoryOf(c).label });
+  const backup = JSON.stringify(await exportBackup(), null, 1);
+  const out: Exports = {};
+  for (const [kind, content] of [["sheet", csv], ["backup", backup]] as const) {
+    try {
+      const res = await fetch("/api/drive/export", {
+        method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", credentials: "same-origin",
+        body: JSON.stringify({ tripId, kind, content }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { url?: string; at?: string; error?: string };
+      if (!res.ok) { out.error = body.error === "reconnect" ? "Reconnect Drive" : body.error || `Backup failed (${res.status})`; continue; }
+      if (kind === "sheet") out.sheetUrl = body.url; else out.backupUrl = body.url;
+      out.at = body.at;
+    } catch {
+      out.error = "No signal for the Drive backup.";
+    }
+  }
+  const prev = (await getMeta<Exports>(`driveExports:${tripId}`)) ?? {};
+  const merged = { ...prev, ...Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)) } as Exports;
+  if (!out.error) delete merged.error;
+  await setMeta(`driveExports:${tripId}`, merged);
+  return merged;
+}
 
 const AUTO_AFTER_MS = 10 * 60 * 1000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -38,6 +87,9 @@ export function DriveCard({ tripId }: { tripId: string }) {
   const [syncing, setSyncing] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<Skip[]>([]);
   const [confirmOff, setConfirmOff] = useState(false);
+  const [exportsInfo, setExportsInfo] = useState<Exports>({});
+  const [folderInfo, setFolderInfo] = useState<FolderInfo | null>(null);
+  const [folderLoading, setFolderLoading] = useState(false);
   const autoTried = useRef(false);
 
   const load = useCallback(async () => {
@@ -57,6 +109,17 @@ export function DriveCard({ tripId }: { tripId: string }) {
   }, []);
 
   useEffect(() => { if (online) void load(); }, [online, load]);
+  useEffect(() => { void getMeta<Exports>(`driveExports:${tripId}`).then((v) => setExportsInfo(v ?? {})); }, [tripId]);
+
+  async function loadFolders() {
+    if (folderInfo || folderLoading || !online) return;
+    setFolderLoading(true);
+    try {
+      const res = await fetch(`/api/drive/folders?trip=${tripId}`, { cache: "no-store", credentials: "same-origin" });
+      if (res.ok) setFolderInfo(((await res.json()) as { folders: FolderInfo }).folders);
+    } catch { /* offline */ }
+    setFolderLoading(false);
+  }
 
   const sync = useCallback(async (auto = false) => {
     setSyncing("Syncing…");
@@ -95,6 +158,12 @@ export function DriveCard({ tripId }: { tripId: string }) {
     setSyncing(null);
     const moved = total.added + total.updated + total.uploaded;
     if (moved) syncEngine.requestSync(0); // bring the new cards and files to this phone now
+    if (!error) {
+      setSyncing("Backing up to Drive…");
+      setExportsInfo(await pushExports(tripId));
+      setSyncing(null);
+      setFolderInfo(null);
+    }
     if (error === "reconnect") toast("Google Drive needs reconnecting.");
     else if (error) toast(error);
     else if (moved || !auto) {
@@ -180,6 +249,19 @@ export function DriveCard({ tripId }: { tripId: string }) {
         </button>
       </div>
 
+      {exportsInfo.sheetUrl || exportsInfo.backupUrl || exportsInfo.error ? (
+        <div className="mt-3 rounded-xl border border-line p-2.5">
+          <p className="text-[13px] text-muted">
+            Backed up to Drive {ago(exportsInfo.at ?? null)} · in Backups/, never shared
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {exportsInfo.sheetUrl ? <a className={chip} href={exportsInfo.sheetUrl} target="_blank" rel="noreferrer"><FileSpreadsheet size={14} /> Expense sheet</a> : null}
+            {exportsInfo.backupUrl ? <a className={chip} href={exportsInfo.backupUrl} target="_blank" rel="noreferrer"><DatabaseBackup size={14} /> Backup file</a> : null}
+          </div>
+          {exportsInfo.error ? <p className="mt-1.5 text-[13px] text-danger">{exportsInfo.error}</p> : null}
+        </div>
+      ) : null}
+
       {skipped.length ? (
         <details className="mt-3 rounded-xl border border-line p-2.5">
           <summary className="cursor-pointer text-[14px] font-semibold">{skipped.length} not synced</summary>
@@ -192,18 +274,28 @@ export function DriveCard({ tripId }: { tripId: string }) {
       ) : null}
 
       {status.folders.length ? (
-        <details className="mt-3 rounded-xl border border-line p-2.5">
-          <summary className="cursor-pointer text-[14px] font-semibold">Folders to share ({status.folders.length})</summary>
+        <details className="mt-3 rounded-xl border border-line p-2.5" onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) void loadFolders(); }}>
+          <summary className="cursor-pointer text-[14px] font-semibold">
+            Folders to share ({folderInfo ? `${status.folders.filter((f) => folderInfo[f.memberId]?.shared).length} of ${status.folders.length} shared` : status.folders.length})
+          </summary>
           <p className="mt-1 text-[13px] text-muted">
             Open each one in Drive and share it with that person&apos;s Gmail (Editor), so they can add their own files. Anything in a person&apos;s folder opens only for them in the app.
             <span className="font-semibold text-ink"> Never share the top folder:</span> it would show everyone&apos;s folders.
           </p>
+          {folderLoading ? <p className="mt-1 text-[12px] text-muted">Checking who you&apos;ve shared with…</p> : null}
           <ul className="mt-2 space-y-1.5">
             {status.folders.map((f) => (
               <li key={f.memberId}>
                 <a className="flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={f.url} target="_blank" rel="noreferrer">
-                  <Share2 size={14} /> Share this with {f.name} in Drive
+                  {folderInfo?.[f.memberId]?.shared ? <CircleCheck size={14} /> : <Share2 size={14} />}
+                  {folderInfo?.[f.memberId]?.shared ? `${f.name}'s folder` : `Share this with ${f.name} in Drive`}
                 </a>
+                {folderInfo?.[f.memberId] ? (
+                  <p className="pl-5 text-[12px] text-muted">
+                    {folderInfo[f.memberId].shared ? "Shared" : "Not shared yet"} · {folderInfo[f.memberId].files} file{folderInfo[f.memberId].files === 1 ? "" : "s"}
+                    {folderInfo[f.memberId].exists ? "" : " · folder missing: the next sync makes it again"}
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>
