@@ -12,6 +12,7 @@ import type { LocalMember, LocalPlanCheck, LocalPlanItem, LocalTrip, PackScope }
 import { Avatar, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { FileRow, MapPreview, NoteText, OnlyBadge, StayView, TickButton, TodayCard, chip, useOnline } from "./PlanBits";
 import { PinMap, PlanSearch } from "./PlanTools";
+import { DriveCard } from "./DriveCard";
 import { distanceKm } from "@/lib/plan/geo";
 import type { PlaceResult } from "@/lib/plan/places";
 
@@ -39,7 +40,8 @@ function useSavedFiles(hrefs: string[], bump: number): Set<string> {
 export function PlanPanel({ trip, members, items, checks }: {
   trip: LocalTrip; members: LocalMember[]; items: LocalPlanItem[]; checks: LocalPlanCheck[];
 }) {
-  const [view, setView] = useState<View>("itinerary");
+  // #/trip/<id>/docs (coming back from connecting Google Drive) opens straight on Docs.
+  const [view, setView] = useState<View>(() => (typeof window !== "undefined" && /^#\/?trip\/[^/]+\/docs/.test(window.location.hash) ? "docs" : "itinerary"));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [packFor, setPackFor] = useState<LocalPlanItem | null>(null);
   const [importing, setImporting] = useState<PlanFile | null>(null);
@@ -238,6 +240,7 @@ export function PlanPanel({ trip, members, items, checks }: {
         </>
       ) : (
         <>
+          <DriveCard tripId={trip.id} />
           {withFiles.length ? (
             <div className="card flex items-center gap-3 p-3">
               <CloudDownload size={20} className="shrink-0 text-brand" />

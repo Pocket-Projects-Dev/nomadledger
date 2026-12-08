@@ -51,7 +51,7 @@ export function TripView({ tripId }: { tripId: string }) {
   }, [tripId]);
 
   const online = useOnline();
-  const [tab, setTab] = useState<Tab>("expenses");
+  const [tab, setTab] = useState<Tab>(() => (typeof window !== "undefined" && /^#\/?trip\/[^/]+\/(plan|docs)/.test(window.location.hash) ? "plan" : "expenses"));
   const [editing, setEditing] = useState<LocalExpense | null | undefined>(undefined); // undefined = closed, null = new
   const [editTrip, setEditTrip] = useState(false);
   const [sheet, setSheet] = useState<null | "menu" | "close" | "import" | "wrapped">(null);

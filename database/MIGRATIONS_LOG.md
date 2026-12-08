@@ -17,6 +17,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 009_card_forex_fee.sql | Forex fee per card (with optional GST) | [ ] |
 | 010_trip_plan.sql | Trip plan (itinerary, stays, packing, documents), ticks, and the server-only function friends' pages use to tick and add | [ ] |
 | 011_plan_files_pins.sql | Plan files (private trip-files bucket and owner-only file rules), map pins, resendable friend adds, and the live-refresh stamp | [ ] |
+| 012_drive_sync.sql | Google Drive sync: server-only tables for the encrypted Drive permission and the file map (no access rules, no grants to signed-in or signed-out users) | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 

@@ -134,6 +134,50 @@ The app shows Google map previews without any key. A key switches them to Google
 
 The key is visible in the app's code by design (every Google embed key is); the website and API restrictions are what protect it.
 
+## Optional: Google Drive sync
+
+Two-way sync between Plan → Docs and a Drive folder. Off until both Google settings below are in Vercel; without them the app is exactly as before. No secret ever goes in chat or in the repo: they go straight into Vercel.
+
+**First, in Supabase:** run `database/migrations/012_drive_sync.sql`, then the health check (expect "version 12" and no FAIL).
+
+**In Google Cloud** (console.cloud.google.com, project `nomadledger`, signed in with your own Gmail):
+
+1. **☰ → APIs & Services → Library** → search **Google Drive API** → **Enable**.
+2. **☰ → Google Auth Platform → Branding:** app name `NomadLedger`, user support email and developer contact email = your Gmail → **Save**.
+3. **Audience:** user type **External** → **Publish app** → confirm. Status must say **In production**. Don't submit for verification. (Testing status is not an option: its permissions expire after 7 days.)
+4. **Data access → Add or remove scopes:** tick `.../auth/drive.readonly`, `.../auth/drive.file`, `openid` and `.../auth/userinfo.email` → **Update** → **Save**.
+5. **Clients → Create client** → type **Web application** → name `NomadLedger web`. Under **Authorized redirect URIs** add `https://YOUR-DOMAIN/api/drive/callback`, exactly as your address bar shows the app (with `www.` or without). If you also open the app at the `vercel.app` address, add that one too, e.g. `https://nomadledger.vercel.app/api/drive/callback`. → **Create** → copy the **Client ID** and **Client secret** (keep the dialog open).
+
+**In Vercel:**
+
+6. Project → **Settings → Environment Variables** → add, for **Production** only:
+   - `GOOGLE_OAUTH_CLIENT_ID` = the Client ID
+   - `GOOGLE_OAUTH_CLIENT_SECRET` = the Client secret
+   → **Save**. Then upload the new version as usual (it deploys with them).
+
+**On your phone:**
+
+7. Open the trip → **Plan → Docs**. A **Google Drive** card is at the top → **Connect Google Drive** → pick your Gmail.
+8. Google shows **"Google hasn't verified this app"** → **Advanced** → **Go to NomadLedger (unsafe)** → leave **both Drive boxes ticked** → **Continue**. You land back on Docs. This happens once.
+9. Drive now has `NomadLedger · <trip name>/` with `Everyone/` and one folder per person. The card's **Folders to share** list has a link per person: open each, **Share** → their Gmail → **Editor**. **Never share the top folder** (it would show everyone's folders).
+
+**How the folders work**
+
+| Put a file in… | It becomes a document that opens for… |
+| --- | --- |
+| `Everyone/` | everyone on the trip link |
+| `<Person>/` | only that person (from their own link), and you |
+| the top folder, named like an existing document (e.g. `Acko policy (PDF).pdf`) | whoever that document already opens for |
+| the top folder, any other name | only you |
+
+- Files you add in the app go to Drive the same way (one person → their folder; everyone → `Everyone/`; several people or just you → the top folder).
+- PDFs and photos up to 4 MB. Google Docs, Sheets and Slides arrive as PDFs. Anything else is listed under "not synced" with the reason.
+- Removing a file on one side never removes it on the other. Moving a file between folders later doesn't change who can open it: change that in the app.
+- Changed on both sides since the last sync: Drive's version wins and the app's is kept in Drive as "<name> (app copy)".
+- It syncs when you open Docs with signal (if the last sync was over 10 minutes ago), or when you tap **Sync now**.
+- **Reconnect Drive** appears if Google stops accepting the permission (you revoked it, or changed your Google password). Documents already synced keep working.
+- **Disconnect Drive** revokes the permission at Google. Synced documents stay in the app; reconnecting later doesn't duplicate anything.
+
 ## Updating the app later
 
 Follow `docs/UPDATING.md`: run any new migration and the health check in Supabase first, then drag the new files into vscode.dev and **Commit & Push**. Each update's notes are in `docs/CHANGELOG.md`.

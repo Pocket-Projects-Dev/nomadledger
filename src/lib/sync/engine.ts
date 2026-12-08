@@ -146,7 +146,7 @@ class SyncEngine {
       const v = body.schemaVersion ?? 3;
       this.set({
         notice: v < REQUIRED_SCHEMA_VERSION
-          ? `Your database is on version ${v}; this app needs ${REQUIRED_SCHEMA_VERSION}. Run ${REQUIRED_MIGRATION_FILE} in the Supabase SQL Editor. Budgets and card-markup details won't save to the server until then.`
+          ? `Your database is on version ${v}; this app needs ${REQUIRED_SCHEMA_VERSION}. Run ${REQUIRED_MIGRATION_FILE} in the Supabase SQL Editor. Features from the newest update won't work until then.`
           : null,
       });
     } catch {

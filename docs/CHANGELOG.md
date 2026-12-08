@@ -1,5 +1,25 @@
 # Changelog
 
+## v11 · 8 Dec 2026 · Google Drive sync
+
+**Run first:** `database/migrations/012_drive_sync.sql` in Supabase, then `database/health/health_check.sql` (expect "version 12" and no FAIL).
+**Files to delete by hand:** none.
+**Setup:** Drive sync stays off until you add `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in Vercel (SETUP_GUIDE, "Google Drive sync"). Until then nothing changes.
+
+### Two-way Google Drive sync (Plan → Docs)
+- A **Google Drive** card at the top of Docs: Connect, Connected as <email>, Open folder, Sync now, last synced, what didn't sync and why, a share link for each person's folder, Disconnect.
+- Connecting makes `NomadLedger · <trip>/` with `Everyone/` and a folder per person (new people get theirs on the next sync).
+- **Drive → app:** a new file becomes a document. Everyone/ opens for everyone; a person's folder for just them (same personal-link lock as Personal files); a top-level file named like an existing document attaches to it and keeps its lock; any other top-level file opens only for you. A file changed in Drive replaces the document's file.
+- **App → Drive:** a document's file goes to the matching folder; a file you replace in the app updates the Drive copy (or adds "<name> (from app)" next to a friend's file).
+- **Safety rules:** deletes never propagate either way; changed on both sides → Drive wins and the app's version is kept as "<name> (app copy)"; over 4 MB or not a PDF/photo → skipped with a reason; Google Docs, Sheets and Slides arrive as PDFs.
+- Syncs by itself when you open Docs with signal and the last sync was over 10 minutes ago. Friends' pages are unchanged: they see synced documents like any other.
+
+### Under the hood
+- The Google permission is stored encrypted (AES-256-GCM) in a table only the app's server can read (row level security on, no rules, no grants). The health check confirms it.
+- Documents from Drive are saved through the same `nl_apply_plan_op` your phone uses, with your sign-in, so versions and live sync work as usual. Money code, `nl_apply_op`, `nl_apply_plan_op` and migrations 001–011 are untouched.
+- No new packages: Google sign-in and Drive use plain `fetch`; encryption uses Node's built-in crypto.
+- A link ending in `#/trip/<id>/docs` opens the trip straight on Plan → Docs.
+
 ## v10 · 8 Dec 2026 · Google Maps
 
 **Run first:** nothing. No SQL in this update.
