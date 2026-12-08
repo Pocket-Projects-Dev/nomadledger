@@ -81,4 +81,6 @@ export async function clearLocalData(): Promise<void> {
       db.history.clear(), db.outbox.clear(), db.conflicts.clear(), db.meta.clear(),
     ]);
   });
+  // Saved copies of plan documents belong to the account that opened them.
+  try { if (typeof caches !== "undefined") await caches.delete("nl-guest"); } catch { /* not available */ }
 }

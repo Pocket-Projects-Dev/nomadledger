@@ -60,3 +60,50 @@ export function phoneIn(text: string | null | undefined): string | null {
   const m = text?.match(/\+?\d[\d -]{7,}\d/);
   return m ? m[0].replace(/[\s-]+/g, "") : null;
 }
+
+export type NotePart = { kind: "text" | "tel" | "mail" | "url"; text: string; href?: string };
+
+/**
+ * Splits a note into text and tappable bits: phone numbers (and emergency short codes after a
+ * colon, like "Police: 119"), emails and web links.
+ */
+export function noteParts(note: string): NotePart[] {
+  const re = /(https?:\/\/[^\s]+)|([\w.+-]+@[\w-]+(?:\.[\w-]+)+)|((?<![\w+])\+?\d[\d -]{6,}\d(?!\w))|((?<=:\s)\d{3,4}(?=\b(?!\s?(?:[A-Za-z]{3}\b|[-–]))))/g;
+  const out: NotePart[] = [];
+  let last = 0;
+  for (const m of note.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i > last) out.push({ kind: "text", text: note.slice(last, i) });
+    const t = m[0];
+    if (m[1]) out.push({ kind: "url", text: t, href: t.replace(/[.,)]+$/, "") });
+    else if (m[2]) out.push({ kind: "mail", text: t, href: `mailto:${t}` });
+    else out.push({ kind: "tel", text: t, href: `tel:${t.replace(/[\s-]+/g, "")}` });
+    last = i + t.length;
+  }
+  if (last < note.length) out.push({ kind: "text", text: note.slice(last) });
+  return out;
+}
+
+type Stop = Pick<LocalPlanItem, "id" | "title" | "startsOn" | "endsOn">;
+export type TodayInfo =
+  | { phase: "before"; days: number; first: Stop }
+  | { phase: "during"; day: number; of: number; tonight: Stop | null; moving: { from: Stop; to: Stop } | null }
+  | { phase: "after" }
+  | null;
+
+/** Where the trip is on a given day: counting down, which day of how many, tonight's stop, moving day. */
+export function todayInfo(stops: Stop[], today: string): TodayInfo {
+  const dated = sortStops(stops.filter((s) => s.startsOn).map((s, i) => ({ ...s, position: i })));
+  if (!dated.length) return null;
+  const first = dated[0].startsOn!;
+  const last = dated.reduce((m, s) => ((s.endsOn ?? s.startsOn!) > m ? s.endsOn ?? s.startsOn! : m), first);
+  if (today < first) return { phase: "before", days: nightsBetween(today, first), first: dated[0] };
+  if (today > last) return { phase: "after" };
+  const tonight = dated.find((s) => s.startsOn! <= today && (s.endsOn ?? s.startsOn!) > today) ?? null;
+  const leaving = dated.find((s) => s.endsOn === today && s.startsOn! < today);
+  const arriving = dated.find((s) => s.startsOn === today);
+  return {
+    phase: "during", day: nightsBetween(first, today) + 1, of: nightsBetween(first, last) + 1, tonight,
+    moving: leaving && arriving && leaving.id !== arriving.id ? { from: leaving, to: arriving } : null,
+  };
+}

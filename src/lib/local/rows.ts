@@ -116,6 +116,8 @@ export function planItemFromRow(r: Record<string, unknown>): LocalPlanItem {
     title: str(r.title), note: s(r.note), url: s(r.url), startsOn: s(r.starts_on), endsOn: s(r.ends_on),
     scope: (s(r.scope) as LocalPlanItem["scope"]) ?? null, assigneeIds: ids, position: num(r.position), addedBy: s(r.added_by),
     version: num(r.version), deleted: !!r.deleted, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
+    lat: r.lat == null ? null : Number(r.lat), lng: r.lng == null ? null : Number(r.lng),
+    filePath: s(r.file_path), fileName: s(r.file_name), fileType: s(r.file_type), fileSize: r.file_size == null ? null : num(r.file_size),
   };
 }
 

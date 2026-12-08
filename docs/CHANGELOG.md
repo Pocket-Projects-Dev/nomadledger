@@ -1,5 +1,44 @@
 # Changelog
 
+## v9 · 8 Dec 2026 · Documents, maps, search, live sync
+
+**Run first:** `010_trip_plan.sql` if you haven't, then `database/migrations/011_plan_files_pins.sql` in Supabase, then `database/health/health_check.sql` (expect "version 11" and no FAIL).
+**Files to delete by hand:** none.
+
+### Documents you can open and download
+- Attach a PDF or photo to any document or stay (up to 4 MB; big photos are shrunk). Files live in a private Supabase bucket; nobody gets a public link.
+- **Who can open it:** everyone on the trip, or only some people. "Only some people" documents open only from that person's own link, never from picking their name on the group link.
+- **Personal files:** pick everyone's ETAs at once. Each file is matched to a person by name (you confirm), and each opens only for them.
+- **Save all:** files are kept on the phone, so they open with no signal. Same for friends.
+- Phone numbers, emails and links inside notes are tappable. Adds an emergency-numbers document (police, ambulance, tourist police, Indian High Commission, Acko).
+
+### Maps
+- **Map pins:** paste any Google Maps link (including short maps.app.goo.gl links) or coordinates onto a stay or place.
+- Each stay shows a small map, with Directions and Call host.
+- **The whole route** opens Colombo → Talpe → Mirissa in Google Maps.
+- **Offline map tab:** your stays and pinned places drawn on the phone, and **where you are** (GPS, no data needed), with the nearest places by distance and direction. For street maps offline, download the area in the Google Maps app.
+- **Find pins:** looks up all your places on OpenStreetMap near their stay, for you to check before saving.
+
+### Search
+- One search box for the whole trip: places, stays, booking codes, phone numbers, packing, documents. Instant, works with no signal, forgives typos.
+- With signal: find any place on the map (OpenStreetMap, free) and add it to a stop with its pin, or open it in Google Maps.
+
+### Today
+- A card at the top of the plan: a countdown with your packing before the trip; during it, the day, tonight's stay, and "Moving day: Colombo → Talpe" with directions to the next stay.
+
+### Live sync for everyone
+- Friends' pages refresh by themselves while open: a new expense, payment or tick shows within seconds.
+- Friends' ticks and adds made with no signal are kept on their phone and sent the moment they're back online (never twice).
+- Your app already syncs live; it now also picks up friends' changes while it's open.
+
+### Personal links, hardened
+- Each friend's link now carries a private key. Their phone remembers it after the first tap.
+- Picking a name on the group link still shows balances and lets them tick, but never opens that person's private documents.
+
+### Plan file
+- Re-importing a plan file updates what's there: it adds pins and details, adds anything new, and doesn't duplicate. Things you removed on purpose stay removed.
+- `docs/plans/sri-lanka-2026.json` now has the three stays' exact pins, the emergency numbers, and a place for the Acko policy PDF (only the 8 insured).
+
 ## v8 · 8 Dec 2026 · Trip plan
 
 **Run first:** `database/migrations/010_trip_plan.sql` in Supabase, then `database/health/health_check.sql` (expect "version 10" and no FAIL).

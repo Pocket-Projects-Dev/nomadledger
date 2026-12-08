@@ -100,6 +100,12 @@ export const PlanItemDataSchema = z.object({
   scope: z.enum(["each", "shared", "some"]).nullable(),
   assigneeIds: z.array(uuid).max(50),
   position: z.number().int().min(0).max(100000),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
+  filePath: z.string().max(300).nullable().optional(),
+  fileName: z.string().min(1).max(200).nullable().optional(),
+  fileType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic"]).nullable().optional(),
+  fileSize: z.number().int().min(1).max(4194304).nullable().optional(),
 });
 
 export const PlanCheckDataSchema = z.object({

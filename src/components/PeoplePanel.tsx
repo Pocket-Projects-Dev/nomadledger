@@ -6,6 +6,7 @@ import { guestLink } from "@/lib/share/messages";
 import type { LocalMember, LocalTrip } from "@/lib/local/types";
 import { isValidUpiId } from "@/lib/upi";
 import { Avatar, Money, Sheet, toast, useSubmit } from "./ui";
+import { usePersonalKeys } from "@/lib/share/personal";
 
 export function PeoplePanel({ trip, members, balances, pending }: {
   trip: LocalTrip; members: LocalMember[]; balances: Record<string, bigint>; pending: Set<string>;
@@ -13,6 +14,7 @@ export function PeoplePanel({ trip, members, balances, pending }: {
   const [edit, setEdit] = useState<LocalMember | null | undefined>(undefined);
   const [qr, setQr] = useState<string | null>(null);
   const link = trip.shareToken && typeof window !== "undefined" ? guestLink(window.location.origin, trip.shareToken) : null;
+  const keys = usePersonalKeys(trip.id, trip.shareToken, members.map((m) => m.id));
   const shareSynced = link && !pending.has(`trip:${trip.id}`);
 
   useEffect(() => {
@@ -68,10 +70,11 @@ export function PeoplePanel({ trip, members, balances, pending }: {
         {link && members.some((m) => !m.isOwner) ? (
           <div className="card mt-3 p-4" aria-label="Personal links">
             <p className="font-semibold">Send each person their own link</p>
-            <p className="mb-2 text-[13px] text-muted">It opens straight to their page: what they owe, the plan, their packing. Their phone remembers them after the first tap.</p>
+            <p className="mb-2 text-[13px] text-muted">It opens straight to their page: what they owe, the plan, their packing and documents only they can see. Their phone remembers them after the first tap.</p>
+            {!keys ? <p className="mb-2 rounded-lg bg-sunken p-2 text-[13px]">Connect to the internet once to add each person&apos;s private key to their link. Without it, their own documents won&apos;t open.</p> : null}
             <ul className="divide-y divide-[var(--border)]">
               {members.filter((m) => !m.isOwner).map((m) => {
-                const mine = guestLink(window.location.origin, trip.shareToken!, m.id);
+                const mine = guestLink(window.location.origin, trip.shareToken!, m.id, keys?.[m.id]);
                 const first = m.displayName.split(/\s+/)[0];
                 return (
                   <li key={m.id} className="flex items-center gap-3 py-2">
@@ -90,13 +93,13 @@ export function PeoplePanel({ trip, members, balances, pending }: {
         ) : null}
       </section>
 
-      <MemberSheet open={edit !== undefined} onClose={() => setEdit(undefined)} trip={trip} member={edit ?? null} balance={edit ? balances[edit.id] ?? 0n : 0n} existingNames={members.map((m) => m.displayName.trim().toLowerCase())} />
+      <MemberSheet open={edit !== undefined} onClose={() => setEdit(undefined)} trip={trip} member={edit ?? null} balance={edit ? balances[edit.id] ?? 0n : 0n} existingNames={members.map((m) => m.displayName.trim().toLowerCase())} personalKey={edit ? keys?.[edit.id] ?? null : null} />
     </div>
   );
 }
 
-function MemberSheet({ open, onClose, trip, member, balance, existingNames }: {
-  open: boolean; onClose: () => void; trip: LocalTrip; member: LocalMember | null; balance: bigint; existingNames: string[];
+function MemberSheet({ open, onClose, trip, member, balance, existingNames, personalKey }: {
+  open: boolean; onClose: () => void; trip: LocalTrip; member: LocalMember | null; balance: bigint; existingNames: string[]; personalKey?: string | null;
 }) {
   const [name, setName] = useState("");
   const [upi, setUpi] = useState("");
@@ -138,7 +141,7 @@ function MemberSheet({ open, onClose, trip, member, balance, existingNames }: {
         <button
           type="button"
           className="btn btn-quiet mt-4 w-full"
-          onClick={() => { void navigator.clipboard?.writeText(guestLink(window.location.origin, trip.shareToken!, member.id)); toast(`${member.displayName}'s link copied`); }}
+          onClick={() => { void navigator.clipboard?.writeText(guestLink(window.location.origin, trip.shareToken!, member.id, personalKey)); toast(`${member.displayName}'s link copied`); }}
         >
           <Copy size={16} /> Copy {member.displayName}&apos;s personal link
         </button>

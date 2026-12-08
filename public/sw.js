@@ -1,5 +1,5 @@
 /* NomadLedger service worker — makes the app open and work with no network. */
-const VERSION = "nl-v3";
+const VERSION = "nl-v4";
 // Friends' pages saved for no-signal moments. Kept across app updates; each page is replaced on every visit.
 const GUEST = "nl-guest";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
@@ -31,6 +31,29 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Plan documents (yours and friends'): fresh when there's signal, the saved copy when there isn't.
+  // Saved under the full address (it includes the file's version), so a replaced file never shows stale.
+  if (/^\/api\/plan\/file\/[0-9a-f-]{36}$/i.test(url.pathname) || /^\/g\/[0-9a-f-]{36}\/file\/[0-9a-f-]{36}$/i.test(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(GUEST);
+        const view = new URL(url); view.searchParams.delete("dl");
+        try {
+          const res = await Promise.race([fetch(req), timeout(20000)]);
+          // Keep the "view" copy; a download (dl=1) offline falls back to it.
+          if (res && res.ok && !url.searchParams.has("dl")) { await cache.put(view.toString(), res.clone()); void trim(cache); }
+          return res;
+        } catch {
+          const hit = await cache.match(view.toString(), { ignoreVary: true });
+          if (hit) return hit;
+          return new Response("No signal, and this file isn't saved on this phone yet. Open it once with signal (or tap Save all).",
+            { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } });
+        }
+      })(),
+    );
+    return;
+  }
 
   // Data and auth always go to the network; the app's own outbox handles offline writes.
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;

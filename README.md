@@ -9,7 +9,9 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - Budgets with a daily allowance, spending insights, and the hidden cost of card and forex markups
 - A personal pay page for every friend, WhatsApp reminders, and a spreadsheet export
 - Friends mark "I've paid" from their page and you confirm it in one tap
-- A trip plan: itinerary, stays, packing list and documents. Friends tick things off and add ideas from their link
+- A trip plan: itinerary, stays with maps, packing list and documents (real PDFs and photos, some only for one person). Friends tick things off and add ideas from their link, offline too
+- Search across the whole trip (works offline), plus OpenStreetMap place search; an offline pin map with your GPS position
+- Live sync: friends' pages update by themselves; changes made with no signal send when they're back online
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
 - Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
 - Your own backup file, and a free keep-alive so the database never pauses mid-trip

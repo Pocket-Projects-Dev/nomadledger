@@ -3,8 +3,9 @@ import type { Transfer } from "../ledger/simplify.ts";
 import type { LocalMember, LocalTrip } from "../local/types.ts";
 
 /** Link a friend opens to see what they owe and pay it. `memberId` opens their personal view. */
-export function guestLink(origin: string, token: string, memberId?: string): string {
-  return `${origin}/g/${token}${memberId ? `?p=${memberId}` : ""}`;
+/** The trip link, or one person's own link (with their key, when known, so their private documents open). */
+export function guestLink(origin: string, token: string, memberId?: string, key?: string | null): string {
+  return `${origin}/g/${token}${memberId ? `?p=${memberId}${key ? `&k=${key}` : ""}` : ""}`;
 }
 
 export function upiNote(trip: LocalTrip): string {

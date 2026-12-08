@@ -8,7 +8,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   const { token } = await params;
   if (!UUID.test(token)) return new NextResponse("Not found", { status: 404 });
   const p = req.nextUrl.searchParams.get("p");
-  const start = `/g/${token}${p && UUID.test(p) ? `?p=${p}` : ""}`;
+  const k = req.nextUrl.searchParams.get("k");
+  const start = `/g/${token}${p && UUID.test(p) ? `?p=${p}${k && /^[\w-]{16}$/.test(k) ? `&k=${k}` : ""}` : ""}`;
   return NextResponse.json({
     name: "Our trip · NomadLedger", short_name: "Our trip", start_url: start, scope: `/g/${token}`, id: start,
     display: "standalone", background_color: "#fafaf7", theme_color: "#fafaf7",

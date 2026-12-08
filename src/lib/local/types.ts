@@ -134,10 +134,19 @@ export type LocalPlanItem = {
   endsOn: string | null;
   /** Packing: everyone packs their own, one person brings it for all, or just some people. */
   scope: PackScope | null;
+  /** Packing: who packs it. Documents: who can see it on their own link (empty = everyone on the trip). */
   assigneeIds: string[];
   position: number;
   /** A friend who added it from their page, or null for you. */
   addedBy: string | null;
+  /** Map pin. Optional: rows saved by the app before v9 don't have it. */
+  lat?: number | null;
+  lng?: number | null;
+  /** An attached PDF or photo, kept in the private trip-files bucket at <trip>/<item>/<name>. */
+  filePath?: string | null;
+  fileName?: string | null;
+  fileType?: string | null;
+  fileSize?: number | null;
   version: number;
   deleted: boolean;
   createdAt: string;

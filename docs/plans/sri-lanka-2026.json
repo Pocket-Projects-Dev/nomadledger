@@ -38,7 +38,8 @@
       "stay": {
         "name": "Seed Home (5 bedrooms)",
         "address": "E.D. Dabare Mawatha, Colombo 00500",
-        "note": "Airbnb · check-in 2:00 PM Sat 12 Dec · check-out 11:00 AM Mon 14 Dec\nHost: Nishendri · +94 77 981 1064\nConfirmation: HMKQZSD8CS\nBooked for 10 guests (we're 11): confirm with the host."
+        "note": "Airbnb · check-in 2:00 PM Sat 12 Dec · check-out 11:00 AM Mon 14 Dec\nHost: Nishendri · +94 77 981 1064\nConfirmation: HMKQZSD8CS\nBooked for 10 guests (we're 11): confirm with the host.",
+        "pin": "https://www.google.com/maps/search/?api=1&query=6.897078037261963%2C79.88317108154297"
       }
     },
     {
@@ -74,8 +75,9 @@
       ],
       "stay": {
         "name": "The Flute Mansion",
-        "address": "Talpe 80615 (Airbnb lists it near Cantaloupe Aqua Hotel)",
-        "note": "Airbnb · check-in 2:00 PM Mon 14 Dec · check-out 12:00 PM Wed 16 Dec\nHost: Tharanga · +94 77 377 2732\nConfirmation: HMC92CHX9H · 11 guests"
+        "address": "Talpe 80615 (exact spot on the map)",
+        "note": "Airbnb · check-in 2:00 PM Mon 14 Dec · check-out 12:00 PM Wed 16 Dec\nHost: Tharanga · +94 77 377 2732\nConfirmation: HMC92CHX9H · 11 guests",
+        "pin": "https://www.google.com/maps/search/?api=1&query=5.9941534%2C80.294136"
       }
     },
     {
@@ -112,7 +114,8 @@
       "stay": {
         "name": "Mamma Mia Mirissa (5 rooms)",
         "address": "Kolaniya Road, Mirissa 81740",
-        "note": "Airbnb · check-in 2:00 PM Wed 16 Dec · check-out 11:00 AM Fri 18 Dec\nHost: Ingrid · +94 77 073 2287\nRooms and confirmations:\n#2 sea view, 2 guests · HM9ZRXJ555\n#4 sea view, 2 guests · HMSRTNZEB5\n#5 beachfront, 2 guests · HMTHN8ZXC9\n#11 ground floor, 2 beds, 4 guests · HMMBA23FXW\n#12 ground floor, 2 guests · HMTFX3NBZZ"
+        "note": "Airbnb · check-in 2:00 PM Wed 16 Dec · check-out 11:00 AM Fri 18 Dec\nHost: Ingrid · +94 77 073 2287\nRooms and confirmations:\n#2 sea view, 2 guests · HM9ZRXJ555\n#4 sea view, 2 guests · HMSRTNZEB5\n#5 beachfront, 2 guests · HMTHN8ZXC9\n#11 ground floor, 2 beds, 4 guests · HMMBA23FXW\n#12 ground floor, 2 guests · HMTFX3NBZZ",
+        "pin": "https://www.google.com/maps/place/5%C2%B057'00.1%22N+80%C2%B027'10.9%22E/@5.950024,80.453032,17z/data=!3m1!4b1!4m4!3m3!8m2!3d5.950024!4d80.453032"
       }
     }
   ],
@@ -209,11 +212,29 @@
   "documents": [
     {
       "title": "Travel insurance: Acko",
-      "note": "Policy ACKTR5694230 · Comfort plan · medical cover up to $100,000 per person · 12–18 Dec 2026.\nCovered: Kaarthik, Harish, Malavikaa, Shreevarshini, Nivetha, Arunkumaar, Harsha, Hari Varshinii.\nNot covered (chose not to): Deepthi, Gobinath, Divya.\nHospital emergency (outside the US): call 022-69635374 to find a cashless network hospital, and show this policy number at the desk.\nHelpline in India: 1800 266 2256 · travelinsurance@acko.com"
+      "note": "Policy ACKTR5694230 · Comfort plan · medical cover up to $100,000 per person · 12–18 Dec 2026.\nCovered: Kaarthik, Harish, Malavikaa, Shreevarshini, Nivetha, Arunkumaar, Harsha, Hari Varshinii.\nNot covered (chose not to): Deepthi, Gobinath, Divya.\nHospital emergency (outside the US): call +91 22 6963 5374 to find a cashless network hospital, and show this policy number at the desk.\nHelpline in India: 1800 266 2256 · travelinsurance@acko.com"
+    },
+    {
+      "title": "Acko policy (PDF)",
+      "note": "The full policy schedule for the 8 people covered. It has passport numbers, so only those 8 can open it.",
+      "only": [
+        "Kaarthik",
+        "Harish",
+        "Malavikaa",
+        "Shreevarshini",
+        "Nivetha",
+        "Arunkumaar",
+        "Harsha",
+        "Hari Varshinii"
+      ]
     },
     {
       "title": "Sri Lanka ETA (visa)",
-      "note": "Approved for all 11. Tourist ETA, double entry, stay up to 30 days from first arrival.\nAt immigration, carry: the same passport you applied with, your return air ticket, and proof of funds.\nKeep your own ETA approval saved on your phone so it opens offline."
+      "note": "Approved for all 11. Tourist ETA, double entry, stay up to 30 days from first arrival.\nAt immigration, carry: the same passport you applied with, your return air ticket, and proof of funds.\nYour own ETA approval is in \"Your documents\" on your personal link. Tap Save for offline before you fly."
+    },
+    {
+      "title": "Emergency numbers (Sri Lanka)",
+      "note": "Police: 119 (or 118)\nAmbulance (Suwa Seriya, free): 1990\nFire and rescue: 111\nTourist Police, Colombo: +94 11 242 1052\nIndian High Commission, Colombo, after hours (Indian nationals): +94 77 372 7832\nIndian High Commission, office hours: +94 11 232 7587\nAcko hospital emergency: +91 22 6963 5374\nSources: UK Foreign Office travel advice; hcicolombo.gov.in. Checked 8 Dec 2026."
     }
   ]
 }

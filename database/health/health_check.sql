@@ -13,6 +13,7 @@ tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when exists (select 1 from information_schema.columns where table_schema='public' and table_name='plan_items' and column_name='file_path') then 11
     when to_regclass('public.plan_checks') is not null then 10
     when exists (select 1 from information_schema.columns where table_schema='public' and table_name='wallets' and column_name='fx_fee_bps') then 9
     when exists (select 1 from information_schema.columns where table_schema='public' and table_name='wallets' and column_name='kind') then 8
@@ -28,8 +29,8 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 10 then 'PASS' else 'FAIL' end as status,
-         case when v = 10 then 'Database is on version 10 (001–010 all run)'
+         case when v = 11 then 'PASS' else 'FAIL' end as status,
+         case when v = 11 then 'Database is on version 11 (001–011 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
@@ -272,6 +273,37 @@ c_plan as (
                 then 'nl_guest_plan can be called directly; re-run migration 010'
               else 'Only the app''s server can tick or add for friends' end
 ),
+c_files as (
+  select 'Files: documents stored privately',
+         case when to_regclass('storage.buckets') is null then 'INFO'
+              when x.bucket is null then case when (select v from schema_version) >= 11 then 'FAIL' else 'INFO' end
+              when x.bucket = 'true' then 'FAIL'
+              when x.rules < 4 then 'FAIL'
+              else 'PASS' end,
+         case when to_regclass('storage.buckets') is null then 'No file storage in this database'
+              when x.bucket is null then 'The trip-files bucket arrives with migration 011'
+              when x.bucket = 'true' then 'The trip-files bucket is PUBLIC: anyone could open passports. Re-run migration 011 now.'
+              when x.rules < 4 then format('%s of 4 owner-only file rules found; re-run migration 011', x.rules)
+              else format('Private bucket, owner-only rules; %s file(s) attached to the plan', x.files) end
+  from (select
+          case when to_regclass('storage.buckets') is null then null
+               else (xpath('/row/p/text()', query_to_xml('select max(public::text) as p from storage.buckets where id = ''trip-files''', false, true, '')))[1]::text end as bucket,
+          (select count(*) from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'nl_trip_files_%') as rules,
+          case when exists (select 1 from information_schema.columns where table_schema='public' and table_name='plan_items' and column_name='file_path')
+               then (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.plan_items where file_path is not null and not deleted', false, true, '')))[1]::text::int
+               else 0 end as files) x
+),
+c_stamp as (
+  select 'Live refresh: change stamp locked to the server',
+         case when to_regprocedure('public.nl_trip_stamp(uuid)') is null then 'INFO'
+              when has_function_privilege('anon', 'public.nl_trip_stamp(uuid)', 'execute')
+                or has_function_privilege('authenticated', 'public.nl_trip_stamp(uuid)', 'execute') then 'FAIL'
+              else 'PASS' end,
+         case when to_regprocedure('public.nl_trip_stamp(uuid)') is null then 'Arrives with migration 011'
+              when has_function_privilege('anon', 'public.nl_trip_stamp(uuid)', 'execute')
+                or has_function_privilege('authenticated', 'public.nl_trip_stamp(uuid)', 'execute') then 'nl_trip_stamp can be called directly; re-run migration 011'
+              else 'Friends'' pages refresh through the app''s server only' end
+),
 c_ops as (
   select 'Sync: retry log size',
          case when count(*) filter (where created_at < now() - interval '180 days') > 50000 then 'WARN' else 'INFO' end,
@@ -297,7 +329,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail

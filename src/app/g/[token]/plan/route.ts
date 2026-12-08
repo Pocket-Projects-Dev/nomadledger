@@ -43,7 +43,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     if (!KINDS.has(kind)) return reply(400, { ok: false, error: "You can add places, ideas and things to pack." });
     if (title.length < 1 || title.length > 120) return reply(400, { ok: false, error: "Give it a short name (up to 120 characters)." });
     if (parentId !== null && !UUID.test(parentId)) return reply(400, { ok: false, error: "That didn't look right. Reload the page." });
-    action = { action: "add", memberId, kind, title, parentId, area };
+    const id = body.id == null || body.id === "" ? null : String(body.id);
+    if (id !== null && !UUID.test(id)) return reply(400, { ok: false, error: "That didn't look right. Reload the page." });
+    // With an id, a phone that queued this offline can safely send it again.
+    const lat = typeof body.lat === "number" ? body.lat : null;
+    const lng = typeof body.lng === "number" ? body.lng : null;
+    const pin = lat !== null && lng !== null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : {};
+    action = { action: "add", memberId, kind, title, parentId, area, ...(id ? { id } : {}), ...pin };
   } else {
     return reply(400, { ok: false, error: "That didn't look right. Reload the page." });
   }

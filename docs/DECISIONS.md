@@ -44,3 +44,12 @@
 | 2026-12-08 | No passport numbers, dates of birth or ID numbers in the plan; link to files in Drive instead | Anyone with the trip link sees the plan; a Drive link only opens for people the file is shared with |
 | 2026-12-08 | Friends log in by opening their personal link, remembered on their phone by a cookie; not by date of birth | A date of birth isn't secret (it's on the insurance and ETA PDFs) and there are only about 15,000 possible ones; personal links are unguessable and need no typing |
 | 2026-12-08 | Friends' pages are saved for offline by the service worker: network first, last copy when there's no signal | Host numbers and addresses must open with no roaming data |
+| 2026-12-08 | Plan files go in a private Supabase Storage bucket; owners read with their sign-in, friends only through the app's server after the share link and (for private documents) their personal key are checked | No public file links ever exist; a leaked trip link doesn't leak passports |
+| 2026-12-08 | Personal links carry a key: HMAC(server secret, share token + person). Turning the share link off and on changes every key | Picking a name on the group link must not open that person's ETA; no new table or column needed |
+| 2026-12-08 | Files open at real app addresses (not in-browser blobs); the service worker keeps a copy | Phones open PDFs natively; blob links fail in installed iPhone apps; copies make files work with no signal |
+| 2026-12-08 | Files capped at 4 MB, PDF and photos only (no SVG) | Vercel passes about 4.5 MB through a function; SVG can carry scripts |
+| 2026-12-08 | Place search uses OpenStreetMap (Nominatim) through the app's server, on submit only, cached, one request a second | Free, no key; follows its usage policy (no search-as-you-type, identify the app) |
+| 2026-12-08 | No offline map tiles; an offline pin map plus the Google Maps app's own offline areas | OpenStreetMap forbids bulk tile downloads; a map library would change the pinned stack |
+| 2026-12-08 | Friends' pages poll a change stamp every 8 seconds while open (nl_trip_stamp, server-only) and reload their data when it moves | Live without giving friends database access; costs one tiny query |
+| 2026-12-08 | Friends' offline changes queue in localStorage; adds carry their own id so a resend can't duplicate | "Offline is fine, sync when back online" for friends, with no accounts |
+| 2026-12-08 | Re-importing a plan file merges by kind + name + stop, never wipes typed values, never brings back removed items | Safe to re-import an updated file |

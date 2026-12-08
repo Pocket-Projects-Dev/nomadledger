@@ -10,7 +10,7 @@ import { buildBackup, type Backup } from "./backup";
 import type { SplitSpec } from "../ledger/split";
 import type { LocalPlanCheck, LocalPlanItem } from "./types";
 import { planCheckId } from "../plan/ids";
-import { matchPeople, planItemsFromFile, type PlanFile } from "../plan/import";
+import { matchPeople, mergePlanItems, planItemsFromFile, type PlanFile } from "../plan/import";
 import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types";
 
 /* ---------- clocks ---------- */
@@ -56,6 +56,10 @@ const topupData = (t: LocalTopup) => ({
 const planItemData = (p: LocalPlanItem) => ({
   tripId: p.tripId, kind: p.kind, parentId: p.parentId, area: p.area, title: p.title, note: p.note, url: p.url,
   startsOn: p.startsOn, endsOn: p.endsOn, scope: p.scope, assigneeIds: p.assigneeIds, position: p.position,
+  // Always sent (null when empty) so the server can tell "removed" from "an older app that doesn't know".
+  lat: p.lat ?? null, lng: p.lng ?? null,
+  filePath: p.filePath ?? null, fileName: p.filePath ? p.fileName ?? null : null,
+  fileType: p.filePath ? p.fileType ?? null : null, fileSize: p.filePath ? p.fileSize ?? null : null,
 });
 const planCheckData = (c: LocalPlanCheck) => ({ tripId: c.tripId, itemId: c.itemId, memberId: c.memberId, checked: c.checked });
 const claimData = (c: LocalClaim) => ({ tripId: c.tripId, status: c.status, settlementId: c.settlementId });
@@ -405,7 +409,8 @@ export async function savePlanItem(input: PlanItemInput): Promise<string> {
   const last = existing ? null : await db.planItems.where("tripId").equals(input.tripId).toArray();
   const clean = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
   const row: LocalPlanItem = {
-    id: existing?.id ?? uuidv7(),
+    // A new item can bring its own id (a file is uploaded under it before the item is saved).
+    id: existing?.id ?? input.id ?? uuidv7(),
     tripId: input.tripId,
     kind: input.kind,
     parentId: input.parentId === undefined ? existing?.parentId ?? null : input.parentId,
@@ -418,6 +423,12 @@ export async function savePlanItem(input: PlanItemInput): Promise<string> {
     scope: input.scope === undefined ? existing?.scope ?? (input.kind === "pack" ? "each" : null) : input.scope,
     assigneeIds: input.assigneeIds ?? existing?.assigneeIds ?? [],
     position: input.position ?? existing?.position ?? (last ? last.reduce((m, x) => Math.max(m, x.position + 1), 0) : 0),
+    lat: input.lat === undefined ? existing?.lat ?? null : input.lat,
+    lng: input.lng === undefined ? existing?.lng ?? null : input.lng,
+    filePath: input.filePath === undefined ? existing?.filePath ?? null : input.filePath,
+    fileName: input.filePath === undefined ? existing?.fileName ?? null : input.fileName ?? null,
+    fileType: input.filePath === undefined ? existing?.fileType ?? null : input.fileType ?? null,
+    fileSize: input.filePath === undefined ? existing?.fileSize ?? null : input.fileSize ?? null,
     addedBy: existing?.addedBy ?? null,
     version: existing?.version ?? 0,
     deleted: false,
@@ -466,7 +477,7 @@ export async function setPlanItemDone(tripId: string, itemId: string, done: bool
 }
 
 /** Adds a whole plan file to a trip: people who aren't in it yet (if asked), then every item. */
-export async function importPlan(tripId: string, plan: PlanFile, addPeople: boolean): Promise<{ items: number; people: number }> {
+export async function importPlan(tripId: string, plan: PlanFile, addPeople: boolean): Promise<{ added: number; updated: number; people: number }> {
   const db = getDb();
   let members = await db.members.where("tripId").equals(tripId).toArray();
   let match = matchPeople(plan, members);
@@ -476,13 +487,17 @@ export async function importPlan(tripId: string, plan: PlanFile, addPeople: bool
     members = await db.members.where("tripId").equals(tripId).toArray();
     match = matchPeople(plan, members);
   }
-  const start = (await db.planItems.where("tripId").equals(tripId).toArray()).reduce((m, x) => Math.max(m, x.position + 1), 0);
-  const items = planItemsFromFile(plan, () => uuidv7(), (n) => match.byName.get(n.trim().toLowerCase()));
-  await commit(items.map((it) => {
-    const now = stamp();
-    return { entity: "planitem" as const, row: { ...it, tripId, position: start + it.position, addedBy: null, version: 0, deleted: false, createdAt: now, updatedAt: now } };
-  }));
-  return { items: items.length, people };
+  const existing = await db.planItems.where("tripId").equals(tripId).toArray();
+  const start = existing.reduce((m, x) => Math.max(m, x.position + 1), 0);
+  const fileItems = planItemsFromFile(plan, () => uuidv7(), (n) => match.byName.get(n.trim().toLowerCase()));
+  const { create, update } = mergePlanItems(fileItems, existing);
+  const byId = new Map(existing.map((x) => [x.id, x]));
+  const now = stamp();
+  await commit([
+    ...create.map((it) => ({ entity: "planitem" as const, row: { ...it, tripId, position: start + it.position, addedBy: null, version: 0, deleted: false, createdAt: now, updatedAt: now } })),
+    ...update.map(({ id, patch }) => ({ entity: "planitem" as const, row: { ...byId.get(id)!, ...patch, updatedAt: now } })),
+  ]);
+  return { added: create.length, updated: update.length, people };
 }
 
 /* ---------- friends' "I've paid" claims ---------- */
