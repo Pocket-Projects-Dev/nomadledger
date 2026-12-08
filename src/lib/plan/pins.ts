@@ -55,8 +55,36 @@ export function routeLink(pins: Pin[]): string | null {
   const mid = pins.slice(1, -1).map(at).join("%7C");
   return `https://www.google.com/maps/dir/?api=1&origin=${at(pins[0])}&destination=${at(pins[pins.length - 1])}${mid ? `&waypoints=${mid}` : ""}&travelmode=driving`;
 }
-/** A small map with a marker (OpenStreetMap: no key, no tracking cookies). */
-export function embedLink(p: Pin, span = 0.006): string {
+/** Which map draws the small previews. Google unless NEXT_PUBLIC_MAP_PROVIDER=osm is set (the emergency switch). */
+export type EmbedOpts = { key?: string | null; provider?: "google" | "osm"; zoom?: number };
+
+const zoomOf = (z: number | undefined) => Math.min(21, Math.max(3, Math.round(z ?? 16)));
+
+/**
+ * A small map with a marker. Online only: Google's terms forbid keeping its maps for offline use.
+ * - With a key: the official Maps Embed API (free, documented).
+ * - Without one: Google's keyless embed (works today, undocumented, could stop one day).
+ * - provider "osm": OpenStreetMap, if Google's keyless embed ever breaks and there's no key.
+ */
+export function embedLink(p: Pin, opts: EmbedOpts = {}): string {
+  const zoom = zoomOf(opts.zoom);
+  if (opts.provider === "osm") return osmEmbedLink(p, 0.006 * 2 ** (16 - zoom));
+  const at = `${p.lat}%2C${p.lng}`;
+  const key = opts.key?.trim();
+  if (key) return `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(key)}&q=${at}&zoom=${zoom}`;
+  return `https://maps.google.com/maps?q=${at}&z=${zoom}&output=embed`;
+}
+
+/**
+ * How much of our address the map may see. A key restricted to our website only works if Google is
+ * told which site is asking, so keyed maps get the bare origin (never the path: friends' links carry
+ * their share token there). Keyless and OpenStreetMap maps get nothing.
+ */
+export const embedReferrer = (src: string): "strict-origin" | "no-referrer" =>
+  src.startsWith("https://www.google.com/maps/embed/v1/") ? "strict-origin" : "no-referrer";
+
+/** OpenStreetMap: no key, no tracking cookies. Kept as the fallback. */
+export function osmEmbedLink(p: Pin, span = 0.006): string {
   const b = [p.lng - span, p.lat - span * 0.7, p.lng + span, p.lat + span * 0.7].map((n) => n.toFixed(6)).join("%2C");
   return `https://www.openstreetmap.org/export/embed.html?bbox=${b}&layer=mapnik&marker=${p.lat}%2C${p.lng}`;
 }

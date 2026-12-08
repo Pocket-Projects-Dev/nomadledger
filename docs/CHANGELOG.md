@@ -1,5 +1,23 @@
 # Changelog
 
+## v10 · 8 Dec 2026 · Google Maps
+
+**Run first:** nothing. No SQL in this update.
+**Files to delete by hand:** none.
+
+### Map previews are Google Maps now
+- Every small map (stays, the pin preview when you edit a place, friends' pages) shows Google Maps instead of OpenStreetMap. Tap it and Google Maps opens, as before.
+- Still online only: Google doesn't allow keeping its maps for offline use. With no signal you get the same "needs signal" note, and Directions still hands off to the Google Maps app (download Sri Lanka in it before you fly).
+- **No setup needed.** It uses Google's keyless embed out of the box. If you add a Maps Embed API key in Vercel (see SETUP_GUIDE, "Google map key"), it switches to Google's official, documented embed. Both are free.
+- **Emergency switch:** if Google ever breaks the keyless map and you have no key, set `NEXT_PUBLIC_MAP_PROVIDER` to `osm` in Vercel and redeploy. Every preview goes back to OpenStreetMap.
+
+### Map tab
+- Tap a pin and, with signal, its Google street map appears under it. The drawn map stays the main view: it shows all your pins and where you are, with or without signal.
+
+### Small things
+- Search footer now says where things come from: place search is OpenStreetMap, maps and directions are Google.
+- With a key, the map is told only your site's address (needed for the key's website rule), never the page path, so friends' share tokens never reach Google.
+
 ## v9 · 8 Dec 2026 · Documents, maps, search, live sync
 
 **Run first:** `010_trip_plan.sql` if you haven't, then `database/migrations/011_plan_files_pins.sql` in Supabase, then `database/health/health_check.sql` (expect "version 11" and no FAIL).

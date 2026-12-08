@@ -1,6 +1,6 @@
 "use client";
 /**
- * Trip search and the offline pin map, shared by the owner's Plan tab and friends' pages.
+ * Trip search and the pin map (drawn on the phone, so it works offline; tap a pin for its Google map when online), shared by the owner's Plan tab and friends' pages.
  * No database code: everything arrives as props.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import { compass, distanceKm, fitProjection, kmText, scaleBar, type LatLng } fro
 import { directionsLink, pinLink, pinOf } from "@/lib/plan/pins";
 import type { PlaceResult } from "@/lib/plan/places";
 import type { LocalPlanItem } from "@/lib/local/types";
-import { chip, useOnline } from "./PlanBits";
+import { MapPreview, chip, useOnline } from "./PlanBits";
 
 /* ------------------------------------------------------------ where am I */
 
@@ -153,7 +153,7 @@ export function PlanSearch({ open, onClose, items, stops, stayOf, placesUrl, nea
               </ul>
             ) : <p className="card p-3 text-[14px] text-muted">The map has nothing for &quot;{q.trim()}&quot;. Try fewer words, or Google Maps below.</p>}
             <a className="btn btn-quiet mt-3 w-full" href={googleQuery} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Search Google Maps for &quot;{q.trim()}&quot;</a>
-            <p className="mt-2 px-1 text-[11px] text-muted">Map search: © OpenStreetMap contributors.</p>
+            <p className="mt-2 px-1 text-[11px] text-muted">Place search: © OpenStreetMap contributors. Maps and directions: Google.</p>
           </>
         )}
       </div>
@@ -171,6 +171,7 @@ export function PinMap({ items, stops, stayOf, stopFirst }: {
   const [focus, setFocus] = useState<string | "all">(stopFirst ?? "all");
   const [sel, setSel] = useState<string | null>(null);
   const { me, asking, error, start } = useMyPosition();
+  const online = useOnline();
   const W = 340, H = 300;
   const dots: Dot[] = useMemo(() => items.filter((i) => !i.deleted && (i.kind === "stay" || i.kind === "place" || i.kind === "idea"))
     .flatMap((i) => { const pin = pinOf(i); return pin ? [{ item: i, pin, stay: i.kind === "stay", stopId: i.parentId }] : []; }), [items]);
@@ -247,6 +248,8 @@ export function PinMap({ items, stops, stayOf, stopFirst }: {
           <a className={chip} href={directionsLink(selected.pin)} target="_blank" rel="noreferrer"><Navigation size={14} /> Go</a>
         </div>
       ) : null}
+      {/* With signal, the pin you tapped on a real Google street map. Offline, the drawing above is the map. */}
+      {selected && online ? <MapPreview key={selected.item.id} item={selected.item} height={190} zoom={selected.stay ? 15 : 16} /> : null}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button className={chip} style={{ fontSize: 13 }} onClick={start} disabled={asking}>

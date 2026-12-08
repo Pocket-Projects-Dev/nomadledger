@@ -114,6 +114,26 @@ Free Supabase projects pause after about a week without use, which stops sync un
 
 If step 4 doesn't sync, tap the pill. It lists exactly what's waiting and why.
 
+## Optional: Google map key
+
+The app shows Google map previews without any key. A key switches them to Google's official Maps Embed API, which is documented and won't quietly stop working. It's free with no usage limit, but Google needs a billing account (a card) on the project.
+
+1. Open **console.cloud.google.com** and sign in with your personal Google account.
+2. Project picker at the top → **New project** → name it `nomadledger` → **Create**, then select it.
+3. **☰ → Billing** → link or create a billing account for this project.
+4. **☰ → APIs & Services → Library** → search **Maps Embed API** → **Enable**.
+5. **☰ → APIs & Services → Credentials → Create credentials → API key**. Copy the key, then click **Edit API key** (or the key's name).
+6. Restrict it:
+   - **Name:** `nomadledger maps embed`
+   - **Application restrictions → Websites**, add: `https://YOUR-DOMAIN/*`, `https://www.YOUR-DOMAIN/*`, `https://nomadledger.vercel.app/*` (use your real Vercel address)
+   - **API restrictions → Restrict key** → tick only **Maps Embed API**
+   - **Save.** It can take up to 5 minutes to apply.
+7. Vercel → project → **Settings → Environment Variables** → add `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY` with the key, for **Production** only → **Save**.
+8. **Deployments** → the latest one → **⋯ → Redeploy**. The key only takes effect after a redeploy.
+9. Check: open a trip's Plan, a stay's map should show. If it shows a grey "can't load Google Maps correctly" box, the website list in step 6 doesn't match your address. Fix it, or delete the Vercel variable and redeploy to go back to the keyless map.
+
+The key is visible in the app's code by design (every Google embed key is); the website and API restrictions are what protect it.
+
 ## Updating the app later
 
 Follow `docs/UPDATING.md`: run any new migration and the health check in Supabase first, then drag the new files into vscode.dev and **Commit & Push**. Each update's notes are in `docs/CHANGELOG.md`.

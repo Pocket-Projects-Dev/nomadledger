@@ -6,7 +6,8 @@
 import { useEffect, useState } from "react";
 import { BedDouble, Check, Download, ExternalLink, FileText, Image as ImageIcon, Lock, MapPin, Navigation, Phone, Route } from "lucide-react";
 import { noteParts, phoneIn, stopDates, type TodayInfo } from "@/lib/plan/format";
-import { directionsLink, embedLink, pinLink, pinOf } from "@/lib/plan/pins";
+import { directionsLink, embedReferrer, pinLink, pinOf } from "@/lib/plan/pins";
+import { embedFor } from "@/lib/plan/mapconfig";
 import { mapsLink } from "@/lib/plan/ids";
 import { sizeText } from "@/lib/plan/fileinfo";
 import type { LocalPlanItem } from "@/lib/local/types";
@@ -45,15 +46,18 @@ export function TickButton({ checked, label, onClick }: { checked: boolean; labe
   );
 }
 
-/** A small map of a pinned place. Needs signal; tapping it opens Google Maps. */
-export function MapPreview({ item, label }: { item: Pick<LocalPlanItem, "lat" | "lng" | "title">; label?: string }) {
+/** A small Google map of a pinned place. Needs signal; tapping it opens Google Maps (the app, if installed). */
+export function MapPreview({ item, label, height = 150, zoom = 16 }: {
+  item: Pick<LocalPlanItem, "lat" | "lng" | "title">; label?: string; height?: number; zoom?: number;
+}) {
   const online = useOnline();
   const pin = pinOf(item);
   if (!pin) return null;
+  const src = embedFor(pin, zoom);
   return (
-    <div className="relative mt-2.5 overflow-hidden rounded-xl border border-line bg-card" style={{ height: 150 }}>
+    <div className="relative mt-2.5 overflow-hidden rounded-xl border border-line bg-card" style={{ height }}>
       {online ? (
-        <iframe title={`Map of ${item.title}`} src={embedLink(pin)} loading="lazy" referrerPolicy="no-referrer"
+        <iframe title={`Map of ${item.title}`} src={src} loading="lazy" referrerPolicy={embedReferrer(src)}
           className="pointer-events-none size-full border-0" tabIndex={-1} aria-hidden />
       ) : (
         <div className="grid size-full place-items-center p-3 text-center text-[13px] text-muted">The map needs signal. Directions still open Google Maps, which works offline if you&apos;ve downloaded the area.</div>

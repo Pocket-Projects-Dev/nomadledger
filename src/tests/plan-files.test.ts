@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parsePin, routeLink, directionsLink, embedLink, isShortMapLink } from "../lib/plan/pins.ts";
+import { parsePin, routeLink, directionsLink, embedLink, embedReferrer, osmEmbedLink, isShortMapLink } from "../lib/plan/pins.ts";
 import { noteParts, todayInfo } from "../lib/plan/format.ts";
 import { mergePlanItems, matchPeople, parsePlanFile, planItemsFromFile } from "../lib/plan/import.ts";
 import { fileHref, guessPerson, guestFileHref, safeFileName, typeOf } from "../lib/plan/fileinfo.ts";
@@ -29,7 +29,28 @@ test("map links: directions, the whole route, the embedded map", () => {
   assert.equal(directionsLink(c), "https://www.google.com/maps/dir/?api=1&destination=6.897078%2C79.8831711");
   assert.equal(routeLink([c, t, m]), "https://www.google.com/maps/dir/?api=1&origin=6.897078%2C79.8831711&destination=5.950024%2C80.453032&waypoints=5.9941534%2C80.294136&travelmode=driving");
   assert.equal(routeLink([c]), null);
-  assert.match(embedLink(c), /^https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=79\.877171%2C6\.892878%2C79\.889171%2C6\.901278&layer=mapnik&marker=6\.897078%2C79\.8831711$/);
+  // No key: Google's keyless embed.
+  assert.equal(embedLink(c), "https://maps.google.com/maps?q=6.897078%2C79.8831711&z=16&output=embed");
+  assert.equal(embedLink(c, { key: "  ", zoom: 15 }), "https://maps.google.com/maps?q=6.897078%2C79.8831711&z=15&output=embed", "a blank key counts as no key");
+  // With a key: the official Maps Embed API, key escaped.
+  assert.equal(embedLink(c, { key: "AIza+x/y", zoom: 15 }), "https://www.google.com/maps/embed/v1/place?key=AIza%2Bx%2Fy&q=6.897078%2C79.8831711&zoom=15");
+  assert.match(embedLink(c, { zoom: 99 }), /&z=21&/);
+  // The emergency switch: OpenStreetMap, as in v9, with or without a key.
+  assert.equal(embedLink(c, { provider: "osm", key: "AIza" }), "https://www.openstreetmap.org/export/embed.html?bbox=79.877171%2C6.892878%2C79.889171%2C6.901278&layer=mapnik&marker=6.897078%2C79.8831711");
+  assert.equal(embedLink(c, { provider: "osm" }), osmEmbedLink(c));
+  assert.match(embedLink(c, { provider: "osm", zoom: 15 }), /bbox=79\.871171%2C/, "zooming out widens the OpenStreetMap box");
+});
+
+test("map previews: a keyed map sees only our origin (so the key's website rule passes); others see nothing", () => {
+  const c = { lat: 6.897078, lng: 79.8831711 };
+  assert.equal(embedReferrer(embedLink(c, { key: "AIza" })), "strict-origin");
+  assert.equal(embedReferrer(embedLink(c)), "no-referrer");
+  assert.equal(embedReferrer(embedLink(c, { provider: "osm" })), "no-referrer");
+  // Every map shown on a friend's page or in the app goes through MapPreview, which sets this policy.
+  const bits = readFileSync(new URL("../components/PlanBits.tsx", import.meta.url), "utf8");
+  assert.match(bits, /referrerPolicy=\{embedReferrer\(src\)\}/);
+  const all = ["PlanBits", "PlanTools", "PlanPanel", "GuestPlan"].map((f) => readFileSync(new URL(`../components/${f}.tsx`, import.meta.url), "utf8")).join("\n");
+  assert.equal((all.match(/<iframe/g) ?? []).length, 1, "only MapPreview draws a map frame");
 });
 
 test("notes: numbers, emails and links become tappable; codes, dates and postcodes don't", () => {
