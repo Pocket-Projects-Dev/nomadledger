@@ -9,6 +9,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - Budgets with a daily allowance, spending insights, and the hidden cost of card and forex markups
 - A personal pay page for every friend, WhatsApp reminders, and a spreadsheet export
 - Friends mark "I've paid" from their page and you confirm it in one tap
+- A trip plan: itinerary, stays, packing list and documents. Friends tick things off and add ideas from their link
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
 - Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
 - Your own backup file, and a free keep-alive so the database never pauses mid-trip
@@ -25,7 +26,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | `src/lib/sync` | Outbox rules, sync engine, shared contract |
 | `src/lib/local` | The on-device database and every write the app makes |
 | `src/app/api/sync` | The server end of sync |
-| `src/app/g/[token]` | The view-only page friends see |
+| `src/app/g/[token]` | The page friends see: balances, pay by UPI, and the trip plan |
 | `src/components` | Screens |
 | `public/sw.js` | Service worker that makes the app open offline |
 | `docs/` | How to update (UPDATING.md), what changed (CHANGELOG.md), decisions, hidden-file backups |

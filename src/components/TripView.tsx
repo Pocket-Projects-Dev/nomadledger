@@ -15,6 +15,7 @@ import { BalancesPanel } from "./BalancesPanel";
 import { PeoplePanel } from "./PeoplePanel";
 import { InsightsPanel } from "./InsightsPanel";
 import { CardPanel } from "./CardPanel";
+import { PlanPanel } from "./PlanPanel";
 import { topupTransfers, walletState } from "@/lib/ledger/wallets";
 import { CreditCard, FileInput, Image as ImageIcon, Lock, MoreHorizontal, Unlock } from "lucide-react";
 import { QuickAdd } from "./QuickAdd";
@@ -24,7 +25,7 @@ import { SummarySheet } from "./SummarySheet";
 import { CATEGORIES, categoryOf } from "./categories";
 import { navigate } from "./nav";
 
-type Tab = "expenses" | "balances" | "insights" | "people";
+type Tab = "expenses" | "plan" | "balances" | "insights" | "people";
 
 const isTyping = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
@@ -34,7 +35,7 @@ const isTyping = (t: EventTarget | null) => {
 export function TripView({ tripId }: { tripId: string }) {
   const data = useLiveQuery(async () => {
     const db = getDb();
-    const [trip, members, expenses, settlements, pendingKeys, claims, wallets, topups] = await Promise.all([
+    const [trip, members, expenses, settlements, pendingKeys, claims, wallets, topups, planItems, planChecks] = await Promise.all([
       db.trips.get(tripId),
       db.members.where("tripId").equals(tripId).toArray(),
       db.expenses.where("tripId").equals(tripId).toArray(),
@@ -43,8 +44,10 @@ export function TripView({ tripId }: { tripId: string }) {
       db.claims.where("tripId").equals(tripId).toArray(),
       db.wallets.where("tripId").equals(tripId).toArray(),
       db.topups.where("tripId").equals(tripId).toArray(),
+      db.planItems.where("tripId").equals(tripId).toArray(),
+      db.planChecks.where("tripId").equals(tripId).toArray(),
     ]);
-    return { trip, members, expenses, settlements, claims, wallets, topups, pending: new Set(pendingKeys as string[]) };
+    return { trip, members, expenses, settlements, claims, wallets, topups, planItems, planChecks, pending: new Set(pendingKeys as string[]) };
   }, [tripId]);
 
   const online = useOnline();
@@ -168,9 +171,10 @@ export function TripView({ tripId }: { tripId: string }) {
           onChange={setTab}
           options={[
             { value: "expenses", label: "Expenses" },
+            { value: "plan", label: "Plan" },
             { value: "balances", label: toConfirm.length ? `Balances ${toConfirm.length}` : "Balances" },
             { value: "insights", label: "Insights" },
-            { value: "people", label: `People ${members.length}` },
+            { value: "people", label: "People" },
           ]}
         />
       </div>
@@ -259,6 +263,8 @@ export function TripView({ tripId }: { tripId: string }) {
             </>
           )}
         </>
+      ) : tab === "plan" ? (
+        <PlanPanel trip={trip} members={members} items={data.planItems} checks={data.planChecks} />
       ) : tab === "balances" ? (
         <div className="space-y-6">
           <CardPanel trip={trip} members={members} allMembers={data.members} wallets={data.wallets} topups={data.topups} expenses={data.expenses} />

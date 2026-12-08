@@ -1,0 +1,219 @@
+{
+  "app": "nomadledger-plan",
+  "format": 1,
+  "title": "Sri Lanka",
+  "country": "Sri Lanka",
+  "you": "Kaarthik",
+  "people": [
+    "Kaarthik",
+    "Harish",
+    "Malavikaa",
+    "Shreevarshini",
+    "Nivetha",
+    "Arunkumaar",
+    "Harsha",
+    "Hari Varshinii",
+    "Deepthi",
+    "Gobinath",
+    "Divya"
+  ],
+  "itinerary": [
+    {
+      "base": "Colombo",
+      "checkIn": "2026-12-12",
+      "checkOut": "2026-12-14",
+      "areas": [
+        {
+          "area": "Colombo",
+          "places": [
+            "Jami Ul-Alfar Mosque",
+            "Gangaramaya Temple",
+            "Lotus Tower",
+            "Galle Face Green",
+            "Open-Air Art Market at the Green Path",
+            "Curry Pot Restaurant"
+          ]
+        }
+      ],
+      "stay": {
+        "name": "Seed Home (5 bedrooms)",
+        "address": "E.D. Dabare Mawatha, Colombo 00500",
+        "note": "Airbnb · check-in 2:00 PM Sat 12 Dec · check-out 11:00 AM Mon 14 Dec\nHost: Nishendri · +94 77 981 1064\nConfirmation: HMKQZSD8CS\nBooked for 10 guests (we're 11): confirm with the host."
+      }
+    },
+    {
+      "base": "Talpe",
+      "checkIn": "2026-12-14",
+      "checkOut": "2026-12-16",
+      "note": "Not much in Talpe itself. Day trips to Unawatuna and Galle.",
+      "areas": [
+        {
+          "area": "Talpe",
+          "places": [
+            "Natural pool",
+            "Rasta rope swing"
+          ]
+        },
+        {
+          "area": "Unawatuna",
+          "places": [
+            "Jungle Beach",
+            "Snorkelling at Dalawella",
+            "Turtles at Dalawella",
+            "Rope swing"
+          ]
+        },
+        {
+          "area": "Galle",
+          "places": [
+            "Wander around Galle Fort",
+            "Pedlar Street (best for shopping)",
+            "Galle Fort Mansion Museum"
+          ]
+        }
+      ],
+      "stay": {
+        "name": "The Flute Mansion",
+        "address": "Talpe 80615 (Airbnb lists it near Cantaloupe Aqua Hotel)",
+        "note": "Airbnb · check-in 2:00 PM Mon 14 Dec · check-out 12:00 PM Wed 16 Dec\nHost: Tharanga · +94 77 377 2732\nConfirmation: HMC92CHX9H · 11 guests"
+      }
+    },
+    {
+      "base": "Mirissa",
+      "checkIn": "2026-12-16",
+      "checkOut": "2026-12-18",
+      "areas": [
+        {
+          "area": "Mirissa",
+          "places": [
+            "Blue whale watching",
+            "Coconut Tree Hill (sunset)",
+            "Climb Parrot Rock",
+            "Aloha Coffee Gallery",
+            "Petti Petti"
+          ]
+        },
+        {
+          "area": "Hiriketiya",
+          "places": [
+            "Betaaz",
+            "Walk to Blue Beach Island, Nilwella",
+            "Silent Beach",
+            "Dickwella Beach (sunset)"
+          ]
+        },
+        {
+          "area": "Weligama",
+          "places": [
+            "Surfing"
+          ]
+        }
+      ],
+      "stay": {
+        "name": "Mamma Mia Mirissa (5 rooms)",
+        "address": "Kolaniya Road, Mirissa 81740",
+        "note": "Airbnb · check-in 2:00 PM Wed 16 Dec · check-out 11:00 AM Fri 18 Dec\nHost: Ingrid · +94 77 073 2287\nRooms and confirmations:\n#2 sea view, 2 guests · HM9ZRXJ555\n#4 sea view, 2 guests · HMSRTNZEB5\n#5 beachfront, 2 guests · HMTHN8ZXC9\n#11 ground floor, 2 beds, 4 guests · HMMBA23FXW\n#12 ground floor, 2 guests · HMTFX3NBZZ"
+      }
+    }
+  ],
+  "ideas": [
+    "Cooking class",
+    "Jewellery making"
+  ],
+  "checklist": [
+    {
+      "item": "Passport",
+      "type": "everyone"
+    },
+    {
+      "item": "Towel",
+      "type": "everyone"
+    },
+    {
+      "item": "Plastic covers for wet clothes and other things",
+      "type": "everyone"
+    },
+    {
+      "item": "One hoodie, just in case",
+      "type": "everyone"
+    },
+    {
+      "item": "Rubber chappals for the beach",
+      "type": "everyone"
+    },
+    {
+      "item": "Enough underwear",
+      "type": "everyone"
+    },
+    {
+      "item": "Shorts and shirts for the water",
+      "type": "everyone",
+      "note": "water la podra shorts sattais"
+    },
+    {
+      "item": "Shampoo and skincare",
+      "type": "everyone",
+      "note": "Full-size bottles go in the check-in trolley"
+    },
+    {
+      "item": "Caps",
+      "type": "everyone"
+    },
+    {
+      "item": "Sunglasses",
+      "type": "everyone",
+      "note": "Someone bring an extra pair for Kaarthik"
+    },
+    {
+      "item": "Mask",
+      "type": "everyone"
+    },
+    {
+      "item": "Sanitizer",
+      "type": "everyone"
+    },
+    {
+      "item": "Period pads, cups, etc.",
+      "type": "optional"
+    },
+    {
+      "item": "Universal adapter",
+      "type": "shared"
+    },
+    {
+      "item": "Tablets for basic illnesses",
+      "type": "shared"
+    },
+    {
+      "item": "Hair dryer",
+      "type": "shared",
+      "note": "Only if needed. A few people bring one."
+    },
+    {
+      "item": "Newspapers",
+      "type": "shared"
+    },
+    {
+      "item": "Wax strips",
+      "type": "assigned",
+      "for": [
+        "Harish",
+        "Kaarthik"
+      ]
+    },
+    {
+      "item": "Pack light: leave trolley space for things you buy",
+      "type": "reminder"
+    }
+  ],
+  "documents": [
+    {
+      "title": "Travel insurance: Acko",
+      "note": "Policy ACKTR5694230 · Comfort plan · medical cover up to $100,000 per person · 12–18 Dec 2026.\nCovered: Kaarthik, Harish, Malavikaa, Shreevarshini, Nivetha, Arunkumaar, Harsha, Hari Varshinii.\nNot covered (chose not to): Deepthi, Gobinath, Divya.\nHospital emergency (outside the US): call 022-69635374 to find a cashless network hospital, and show this policy number at the desk.\nHelpline in India: 1800 266 2256 · travelinsurance@acko.com"
+    },
+    {
+      "title": "Sri Lanka ETA (visa)",
+      "note": "Approved for all 11. Tourist ETA, double entry, stay up to 30 days from first arrival.\nAt immigration, carry: the same passport you applied with, your return air ticket, and proof of funds.\nKeep your own ETA approval saved on your phone so it opens offline."
+    }
+  ]
+}

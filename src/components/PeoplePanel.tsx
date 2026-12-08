@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Copy, Link2, UserPlus } from "lucide-react";
+import { Copy, Link2, Send, UserPlus } from "lucide-react";
 import { addMembers, enableShare, removeMember, revokeShare, saveMember } from "@/lib/local/repo";
 import { guestLink } from "@/lib/share/messages";
 import type { LocalMember, LocalTrip } from "@/lib/local/types";
@@ -47,10 +47,10 @@ export function PeoplePanel({ trip, members, balances, pending }: {
       </section>
 
       <section>
-        <h2 className="display mb-2 text-[18px] font-bold">Share a view-only link</h2>
+        <h2 className="display mb-2 text-[18px] font-bold">Share the trip with friends</h2>
         {!link ? (
           <>
-            <p className="mb-3 text-[14px] text-muted">Anyone with the link can see balances and pay by UPI. Each person also gets their own page with just their amount. Nobody can change anything.</p>
+            <p className="mb-3 text-[14px] text-muted">Friends see what they owe and pay by UPI, see the plan, stays and documents, and tick off places and packing. No app or password needed. Only you can change expenses.</p>
             <button className="btn btn-quiet w-full" onClick={() => void enableShare(trip.id)}><Link2 size={17} /> Create link</button>
           </>
         ) : (
@@ -65,6 +65,29 @@ export function PeoplePanel({ trip, members, balances, pending }: {
             <button className="btn btn-ghost mt-2 w-full text-[14px]" onClick={() => { void revokeShare(trip.id); toast("Link turned off"); }}>Turn off link</button>
           </div>
         )}
+        {link && members.some((m) => !m.isOwner) ? (
+          <div className="card mt-3 p-4" aria-label="Personal links">
+            <p className="font-semibold">Send each person their own link</p>
+            <p className="mb-2 text-[13px] text-muted">It opens straight to their page: what they owe, the plan, their packing. Their phone remembers them after the first tap.</p>
+            <ul className="divide-y divide-[var(--border)]">
+              {members.filter((m) => !m.isOwner).map((m) => {
+                const mine = guestLink(window.location.origin, trip.shareToken!, m.id);
+                const first = m.displayName.split(/\s+/)[0];
+                return (
+                  <li key={m.id} className="flex items-center gap-3 py-2">
+                    <Avatar name={m.displayName} id={m.id} size={28} />
+                    <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
+                    <button className="grid size-9 place-items-center rounded-lg border border-line" aria-label={`Copy ${m.displayName}'s link`}
+                      onClick={() => { void navigator.clipboard?.writeText(mine); toast(`${m.displayName}'s link copied`); }}><Copy size={15} /></button>
+                    <a className="btn btn-quiet min-h-0 px-3 py-1.5 text-[13px]" aria-label={`Send ${m.displayName} their link on WhatsApp`}
+                      href={`https://wa.me/?text=${encodeURIComponent(`Hi ${first}! Your page for ${trip.name}: what you owe, the plan, packing list and where we're staying. Open it once and your phone remembers you. ${mine}`)}`}
+                      target="_blank" rel="noreferrer"><Send size={14} /> WhatsApp</a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
       </section>
 
       <MemberSheet open={edit !== undefined} onClose={() => setEdit(undefined)} trip={trip} member={edit ?? null} balance={edit ? balances[edit.id] ?? 0n : 0n} existingNames={members.map((m) => m.displayName.trim().toLowerCase())} />

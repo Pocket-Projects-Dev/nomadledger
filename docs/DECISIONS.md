@@ -37,3 +37,10 @@
 | 2026-11-30 | Shared card = a holder plus top-ups. A friend's top-up posts like a payment to the holder; card spends are expenses paid by the holder | Pooled money without changing the split model; leftover card money is simply with the holder, so normal settle-up covers it |
 | 2026-11-30 | Card spends in the card's currency default to the load rate worked out from top-ups | That's what the money actually cost; the official rate is still kept to show the markup |
 | 2026-11-30 | Card holder and currency are fixed once it has top-ups (enforced on the server) | Changing them later would silently change the meaning of every top-up |
+| 2026-12-08 | The plan has its own tables and sync function (nl_apply_plan_op), separate from the money function | Plan changes can never touch the ledger; shipped days before a trip, the money path stays exactly as tested |
+| 2026-12-08 | Friends tick and add through one server-only database function (nl_guest_plan), reached only through the trip's share link | Friends need no account; the function re-checks the trip, the person and the item, and limits adds to 40 an hour |
+| 2026-12-08 | A tick is one row per item per person, last write wins, with an id derived from item + person | The same tick from the app and from a friend's page can't duplicate; packing stays personal |
+| 2026-12-08 | Group items (places, ideas) are done when anyone ticks; unticking clears them for everyone | Matches how a group thinks: "we did Lotus Tower" |
+| 2026-12-08 | No passport numbers, dates of birth or ID numbers in the plan; link to files in Drive instead | Anyone with the trip link sees the plan; a Drive link only opens for people the file is shared with |
+| 2026-12-08 | Friends log in by opening their personal link, remembered on their phone by a cookie; not by date of birth | A date of birth isn't secret (it's on the insurance and ETA PDFs) and there are only about 15,000 possible ones; personal links are unguessable and need no typing |
+| 2026-12-08 | Friends' pages are saved for offline by the service worker: network first, last copy when there's no signal | Host numbers and addresses must open with no roaming data |

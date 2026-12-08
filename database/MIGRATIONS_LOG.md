@@ -15,6 +15,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 007_close_trip.sql | Closing and reopening a trip | [ ] |
 | 008_card_types.sql | Card types (debit, credit, forex), last 4 digits only, how each spend was paid | [ ] |
 | 009_card_forex_fee.sql | Forex fee per card (with optional GST) | [ ] |
+| 010_trip_plan.sql | Trip plan (itinerary, stays, packing, documents), ticks, and the server-only function friends' pages use to tick and add | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 

@@ -1,5 +1,38 @@
 # Changelog
 
+## v8 · 8 Dec 2026 · Trip plan
+
+**Run first:** `database/migrations/010_trip_plan.sql` in Supabase, then `database/health/health_check.sql` (expect "version 10" and no FAIL).
+**Files to delete by hand:** none.
+
+### New: a Plan tab on every trip
+- **Itinerary.** Stops with dates and nights, where you're staying, and places to see grouped by area.
+  - Tick a place when the group's done it; anyone's tick counts, and unticking clears it for everyone.
+  - Each place has a map link. Each stay has Call host, Map and Details.
+  - The stop you're in today is marked **Now**.
+- **Packing.** A list with three kinds of item:
+  - **Everyone** packs their own (passport, towel). Each person ticks their own, and you see 4/11 at a glance.
+  - **One for all** (adapter, hair dryer): pick who's bringing it, or a friend ticks "I'm bringing it".
+  - **Some people** (wax strips for Harish and you).
+  - A meter shows how much you've packed, and tips like "Pack light" sit on top.
+- **Docs & stays.** Insurance, visa notes and every booking in one place, with links to files in Google Drive.
+- **Import a plan file.** One file brings in the whole plan and offers to add anyone not yet on the trip. `docs/plans/sri-lanka-2026.json` is the Sri Lanka trip: 3 stops, 25 places, 3 Airbnbs, 19 packing items, insurance and ETA.
+- Works offline like everything else, and syncs when you're back.
+
+### Friends
+- **Friends see the plan on their link and can join in.** On their own page they can:
+  - tick off places;
+  - tick their own packing;
+  - add places, ideas and things to pack, which show "added by Harish" in your app.
+- **Their phone remembers them.** After a friend opens their personal link once, even the group link opens their own page. "Not Harish? Switch" changes it.
+- **Add to Home Screen** on a friend's page opens their own page.
+- **No signal?** A friend's page opens from the last copy they loaded and says so. Ticks need signal and say so if they didn't go through.
+- **People → Send each person their own link:** one WhatsApp button per friend, with their own link inside.
+
+### Changed
+- Trip tabs are now Expenses · Plan · Balances · Insights · People. The people count moved off the tab to make room.
+- Backups include the plan.
+
 ## v7 · 30 Nov 2026 · Forex fee per card
 
 **Run first:** `database/migrations/009_card_forex_fee.sql` in Supabase, then `database/health/health_check.sql` (expect "version 9" and no FAIL).

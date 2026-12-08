@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
+import { GuestRemember } from "@/components/GuestRemember";
 import QRCode from "qrcode";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
@@ -9,15 +11,35 @@ import { formatMoney, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
 import { upiNote } from "@/lib/share/messages";
 import type { LocalMember } from "@/lib/local/types";
+import { planCheckFromRow, planItemFromRow } from "@/lib/local/rows";
+import { GuestPlan } from "@/components/GuestPlan";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Trip balances · NomadLedger", robots: { index: false, follow: false } };
-
 const UUID = /^[0-9a-f-]{36}$/i;
 
-export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; claimed?: string; claim_error?: string }> }) {
+/** Who this page is for: ?p= in the link, else whoever last opened their link on this phone. */
+async function whoIsIt(token: string, p: string | undefined, switching: boolean): Promise<{ id: string | null; fromLink: boolean }> {
+  if (switching) return { id: null, fromLink: false };
+  if (p && UUID.test(p)) return { id: p, fromLink: true };
+  const remembered = (await cookies()).get(`nl_me_${token}`)?.value;
+  return { id: remembered && UUID.test(remembered) ? remembered : null, fromLink: false };
+}
+
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; switch?: string }> }): Promise<Metadata> {
   const { token } = await params;
-  const { p, claimed, claim_error: claimError } = await searchParams;
+  const { p, switch: sw } = await searchParams;
+  const who = UUID.test(token) ? await whoIsIt(token, p, !!sw) : { id: null };
+  return {
+    title: "Trip plan and balances · NomadLedger",
+    robots: { index: false, follow: false },
+    manifest: UUID.test(token) ? `/g/${token}/manifest${who.id ? `?p=${who.id}` : ""}` : undefined,
+    appleWebApp: { capable: true, title: "Our trip", statusBarStyle: "default" },
+  };
+}
+
+export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; claimed?: string; claim_error?: string; switch?: string; all?: string }> }) {
+  const { token } = await params;
+  const { p, claimed, claim_error: claimError, switch: switching, all } = await searchParams;
   if (!UUID.test(token)) return <Message title="Link not found" body="Check the link, or ask the trip owner for a new one." />;
 
   const admin = getAdminSupabase();
@@ -27,7 +49,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   if (tripErr) return <Message title="Can't load this trip right now" body="The server is having a moment. Try again in a minute." />;
   if (!tripRow) return <Message title="This link isn't active" body="It may have been turned off, or the trip hasn't synced yet. Ask the owner for a new link." />;
 
-  const [{ data: m }, { data: e }, { data: s }, { data: c }, { data: w }, { data: tu }] = await Promise.all([
+  const [{ data: m }, { data: e }, { data: s }, { data: c }, { data: w }, { data: tu }, { data: pi }, { data: pc }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
     admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
@@ -35,6 +57,9 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
     admin.from("payment_claims").select("from_member_id, to_member_id, amount").eq("trip_id", tripRow.id).eq("status", "pending"),
     admin.from("wallets").select("*").eq("trip_id", tripRow.id).eq("deleted", false), // none before migration 006
     admin.from("topups").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
+    // The trip plan (none before migration 010: an error here just means no plan).
+    admin.from("plan_items").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
+    admin.from("plan_checks").select("item_id, member_id, checked").eq("trip_id", tripRow.id),
   ]);
   const wallets = (w ?? []).map(walletFromRow);
   const topups = (tu ?? []).map(topupFromRow);
@@ -48,7 +73,9 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   const cardSpent = (id: string) => expenses.filter((x) => x.walletId === id).reduce((a, x) => a + BigInt(x.baseAmount), 0n);
   const name = (id: string) => allMembers.find((x) => x.id === id)?.displayName ?? "Someone";
   const money = (v: bigint) => formatMoney(v, trip.baseCurrency);
-  const me: LocalMember | undefined = p && UUID.test(p) ? allMembers.find((x) => x.id === p) : undefined;
+  const who = await whoIsIt(token, p, !!switching || !!all);
+  // A link keeps working for someone removed from the trip (they may still owe); a remembered phone doesn't.
+  const me: LocalMember | undefined = who.id ? allMembers.find((x) => x.id === who.id && (who.fromLink || !x.deleted)) : undefined;
 
   const transfers = await Promise.all(
     sum.transfers
@@ -67,6 +94,17 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   const myExpenses = me ? expenses.filter((x) => x.shares[me.id] || x.payerMemberId === me.id) : expenses;
   const myPayments = me ? settlements.filter((x) => x.fromMemberId === me.id || x.toMemberId === me.id) : settlements;
   const first = me?.displayName.split(/\s+/)[0];
+  const planItems = (pi ?? []).map(planItemFromRow);
+  const planChecks = (pc ?? []).map((r) => { const x = planCheckFromRow(r); return { itemId: x.itemId, memberId: x.memberId, checked: x.checked }; });
+  // India and Sri Lanka share a clock; good enough to pick which plan section opens first.
+  const todayHere = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const firstStop = planItems.filter((x) => x.kind === "base" && x.startsOn).map((x) => x.startsOn!).sort()[0];
+  const plan = planItems.length ? (
+    <GuestPlan token={token} meId={me && !me.deleted ? me.id : null}
+      people={members.map((x) => ({ id: x.id, name: x.displayName, isOwner: x.isOwner }))}
+      items={planItems} checks={planChecks}
+      defaultView={firstStop && todayHere < firstStop && planItems.some((x) => x.kind === "pack") ? "packing" : "itinerary"} />
+  ) : null;
   const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
   return (
@@ -89,6 +127,11 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
         </div>
       </section>
 
+      <GuestRemember token={token} meId={me && !me.deleted ? me.id : null} forget={!!switching} />
+      {me ? (
+        <p className="-mt-3 mb-4 text-right text-[13px] text-muted">Not {first}? <a className="text-brand underline-offset-2 hover:underline" href="?switch=1">Switch</a></p>
+      ) : null}
+
       {claimed ? (
         <p className="mb-5 rounded-xl border border-line bg-card p-3 text-[14px]" role="status">Thanks! Your payment is waiting to be confirmed. Balances update once it is.</p>
       ) : null}
@@ -106,6 +149,8 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
           </div>
         </section>
       ) : null}
+
+      {!trip.closedAt ? plan : null}
 
       <h2 className="display mb-2 text-[20px] font-bold">{me ? (transfers.length ? "To settle up" : "Nothing to pay") : "Who pays whom"}</h2>
       {transfers.length === 0 ? (
@@ -225,9 +270,11 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
         </ul>
       )}
 
+      {trip.closedAt && plan ? <div className="mt-8">{plan}</div> : null}
+
       <p className="mt-8 text-center text-[12px] text-muted">
-        {me ? <><a className="text-brand" href="?">See the whole trip</a> · </> : null}
-        View only. Exchange rates: Frankfurter (frankfurter.dev).
+        {me ? <><a className="text-brand" href="?all=1">See the whole trip</a> · </> : null}
+        {planItems.length ? "Balances are view only. " : "View only. "}Exchange rates: Frankfurter (frankfurter.dev).
       </p>
     </main>
   );

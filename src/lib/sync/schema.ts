@@ -86,6 +86,29 @@ export const TopupDataSchema = z.object({
   note: z.string().max(200).nullable(),
 });
 
+const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const PlanItemDataSchema = z.object({
+  tripId: uuid,
+  kind: z.enum(["base", "place", "stay", "pack", "doc", "idea", "note"]),
+  parentId: uuid.nullable(),
+  area: z.string().max(60).nullable(),
+  title: z.string().trim().min(1).max(120),
+  note: z.string().max(2000).nullable(),
+  url: z.string().max(1000).regex(/^https?:\/\//).nullable(),
+  startsOn: isoDay.nullable(),
+  endsOn: isoDay.nullable(),
+  scope: z.enum(["each", "shared", "some"]).nullable(),
+  assigneeIds: z.array(uuid).max(50),
+  position: z.number().int().min(0).max(100000),
+});
+
+export const PlanCheckDataSchema = z.object({
+  tripId: uuid,
+  itemId: uuid,
+  memberId: uuid,
+  checked: z.boolean(),
+});
+
 export const ClaimDataSchema = z.object({
   tripId: uuid,
   status: z.enum(["pending", "accepted", "declined"]),
@@ -102,6 +125,8 @@ export const OpSchema = z.discriminatedUnion("entity", [
   z.object({ ...base, entity: z.literal("claim"), data: ClaimDataSchema }),
   z.object({ ...base, entity: z.literal("wallet"), data: WalletDataSchema }),
   z.object({ ...base, entity: z.literal("topup"), data: TopupDataSchema }),
+  z.object({ ...base, entity: z.literal("planitem"), data: PlanItemDataSchema }),
+  z.object({ ...base, entity: z.literal("plancheck"), data: PlanCheckDataSchema }),
 ]);
 
 /** The body is checked loosely; each op is then validated on its own so one bad op can't sink the batch. */
@@ -144,6 +169,9 @@ export type PullResponse = {
   /** Shared cards and top-ups; absent from servers before migration 006. */
   wallets?: Record<string, unknown>[];
   topups?: Record<string, unknown>[];
+  /** The trip plan; absent from servers before migration 010. */
+  planItems?: Record<string, unknown>[];
+  planChecks?: Record<string, unknown>[];
   history: Record<string, unknown>[];
   cursor: number;
   more: boolean;

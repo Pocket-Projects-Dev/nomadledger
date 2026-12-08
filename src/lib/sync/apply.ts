@@ -18,6 +18,8 @@ export type ApplyDeps = {
     data: unknown;
     error: DbErrorLike;
   }>;
+  /** Plan changes (itinerary, packing, documents). Optional so older callers still type-check. */
+  applyPlanOp?(op: Record<string, unknown>): Promise<{ data: unknown; error: DbErrorLike }>;
 };
 
 const tripIdOf = (op: Op): string | null => (op.entity === "trip" ? op.entityId : op.data.tripId);
@@ -125,6 +127,11 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
           { memberId: t.memberId, amount: t.amount },
           { memberId: w.holder, amount: (-BigInt(t.amount)).toString() },
         ];
+      } else if (op.entity === "plancheck") {
+        if (!known(op.data.memberId)) {
+          results.push({ opId: op.opId, status: "retry", error: "Waiting for that person to sync first" });
+          continue;
+        }
       } else if (op.entity === "claim") {
         // Deciding a friend's claim moves no money by itself; the payment it creates is its own op.
         entries = [];
@@ -142,10 +149,13 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
       }
     }
 
-    const { data: res, error } = await deps.applyOp(
-      { opId: op.opId, entity: op.entity, entityId: op.entityId, baseVersion: op.baseVersion, deleted: op.deleted, data },
-      op.deleted ? [] : entries,
-    );
+    const payload = { opId: op.opId, entity: op.entity, entityId: op.entityId, baseVersion: op.baseVersion, deleted: op.deleted, data };
+    const isPlan = op.entity === "planitem" || op.entity === "plancheck";
+    if (isPlan && !deps.applyPlanOp) {
+      results.push({ opId: op.opId, status: "retry", error: "Waiting for the server to support the trip plan" });
+      continue;
+    }
+    const { data: res, error } = isPlan ? await deps.applyPlanOp!(payload) : await deps.applyOp(payload, op.deleted ? [] : entries);
     if (error) {
       const v = classifyDbError(error);
       if (v.kind === "halt") return { results, halted: { reason: v.message, kind: v.reason } };

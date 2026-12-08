@@ -5,6 +5,8 @@ import type {
   FxCacheRow,
   LocalClaim,
   LocalConflict,
+  LocalPlanCheck,
+  LocalPlanItem,
   LocalTopup,
   LocalWallet,
   LocalExpense,
@@ -23,6 +25,8 @@ export class NomadDB extends Dexie {
   claims!: Table<LocalClaim, string>;
   wallets!: Table<LocalWallet, string>;
   topups!: Table<LocalTopup, string>;
+  planItems!: Table<LocalPlanItem, string>;
+  planChecks!: Table<LocalPlanCheck, string>;
   history!: Table<LocalHistory, number>;
   outbox!: Table<OutboxRecord, string>;
   conflicts!: Table<LocalConflict, string>;
@@ -46,6 +50,8 @@ export class NomadDB extends Dexie {
     this.version(2).stores({ claims: "id, tripId, status" });
     // v3: shared cards and their top-ups.
     this.version(3).stores({ wallets: "id, tripId", topups: "id, tripId, walletId" });
+    // v4: the trip plan (itinerary, stays, packing list, documents) and its ticks.
+    this.version(4).stores({ planItems: "id, tripId, kind", planChecks: "id, tripId, itemId" });
   }
 }
 
@@ -69,9 +75,9 @@ export async function setMeta(key: string, value: unknown): Promise<void> {
 /** Wipe everything on this device (used when a different account signs in). */
 export async function clearLocalData(): Promise<void> {
   const db = getDb();
-  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.history, db.outbox, db.conflicts, db.meta], async () => {
+  await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.planItems, db.planChecks, db.history, db.outbox, db.conflicts, db.meta], async () => {
     await Promise.all([
-      db.trips.clear(), db.members.clear(), db.expenses.clear(), db.settlements.clear(), db.claims.clear(), db.wallets.clear(), db.topups.clear(),
+      db.trips.clear(), db.members.clear(), db.expenses.clear(), db.settlements.clear(), db.claims.clear(), db.wallets.clear(), db.topups.clear(), db.planItems.clear(), db.planChecks.clear(),
       db.history.clear(), db.outbox.clear(), db.conflicts.clear(), db.meta.clear(),
     ]);
   });

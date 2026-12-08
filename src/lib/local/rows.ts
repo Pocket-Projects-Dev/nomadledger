@@ -1,3 +1,4 @@
+import type { LocalPlanCheck, LocalPlanItem } from "./types.ts";
 import type { LocalClaim, LocalExpense, LocalHistory, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types.ts";
 import type { SplitSpec } from "../ledger/split.ts";
 
@@ -108,6 +109,23 @@ export function topupFromRow(r: Record<string, unknown>): LocalTopup {
   };
 }
 
+export function planItemFromRow(r: Record<string, unknown>): LocalPlanItem {
+  const ids = Array.isArray(r.assignee_ids) ? (r.assignee_ids as unknown[]).map(String) : [];
+  return {
+    id: str(r.id), tripId: str(r.trip_id), kind: str(r.kind) as LocalPlanItem["kind"], parentId: s(r.parent_id), area: s(r.area),
+    title: str(r.title), note: s(r.note), url: s(r.url), startsOn: s(r.starts_on), endsOn: s(r.ends_on),
+    scope: (s(r.scope) as LocalPlanItem["scope"]) ?? null, assigneeIds: ids, position: num(r.position), addedBy: s(r.added_by),
+    version: num(r.version), deleted: !!r.deleted, createdAt: str(r.created_at), updatedAt: str(r.updated_at),
+  };
+}
+
+export function planCheckFromRow(r: Record<string, unknown>): LocalPlanCheck {
+  return {
+    id: str(r.id), tripId: str(r.trip_id), itemId: str(r.item_id), memberId: str(r.member_id), checked: r.checked !== false,
+    version: num(r.version), updatedAt: str(r.updated_at),
+  };
+}
+
 export function claimFromRow(r: Record<string, unknown>): LocalClaim {
   return {
     id: str(r.id),
@@ -150,6 +168,10 @@ export function localFromRow(entity: string, r: Record<string, unknown>) {
       return claimFromRow(r);
     case "wallet":
       return walletFromRow(r);
+    case "planitem":
+      return planItemFromRow(r);
+    case "plancheck":
+      return planCheckFromRow(r);
     case "topup":
       return topupFromRow(r);
     default:

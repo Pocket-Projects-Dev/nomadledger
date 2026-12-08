@@ -114,6 +114,47 @@ export type LocalTopup = {
   updatedAt: string;
 };
 
+export type PlanKind = "base" | "place" | "stay" | "pack" | "doc" | "idea" | "note";
+export type PackScope = "each" | "shared" | "some";
+
+/**
+ * One thing in the trip plan. A base is a stop ("Colombo, 2 nights"); places, stays and ideas can
+ * sit under it. Pack items are the packing list. Nothing here is money.
+ */
+export type LocalPlanItem = {
+  id: string;
+  tripId: string;
+  kind: PlanKind;
+  parentId: string | null;
+  area: string | null;
+  title: string;
+  note: string | null;
+  url: string | null;
+  startsOn: string | null;
+  endsOn: string | null;
+  /** Packing: everyone packs their own, one person brings it for all, or just some people. */
+  scope: PackScope | null;
+  assigneeIds: string[];
+  position: number;
+  /** A friend who added it from their page, or null for you. */
+  addedBy: string | null;
+  version: number;
+  deleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** A tick: someone packed it, or the group did it. */
+export type LocalPlanCheck = {
+  id: string;
+  tripId: string;
+  itemId: string;
+  memberId: string;
+  checked: boolean;
+  version: number;
+  updatedAt: string;
+};
+
 /** A friend's "I've paid" from their page. Never money until you confirm it. */
 export type LocalClaim = {
   id: string;
@@ -143,7 +184,7 @@ export type LocalHistory = {
 
 export type LocalConflict = {
   entityKey: string;
-  entity: "trip" | "member" | "expense" | "settlement" | "claim" | "wallet" | "topup";
+  entity: "trip" | "member" | "expense" | "settlement" | "claim" | "wallet" | "topup" | "planitem" | "plancheck";
   entityId: string;
   tripId: string;
   serverVersion: number;

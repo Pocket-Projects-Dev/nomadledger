@@ -117,7 +117,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   value: T; options: Array<{ value: T; label: string }>; onChange: (v: T) => void; label: string;
 }) {
   return (
-    <div role="tablist" aria-label={label} className="tabbar" style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
+    <div role="tablist" aria-label={label} className="tabbar" data-count={options.length} style={{ gridTemplateColumns: `repeat(${options.length}, 1fr)` }}>
       {options.map((o) => (
         <button key={o.value} role="tab" aria-selected={value === o.value} className="tab" onClick={() => onChange(o.value)} type="button">
           {o.label}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { LocalPlanCheck, LocalPlanItem } from "./types.ts";
 import type { LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types.ts";
 
 /** A whole-account backup you keep yourself. Plain JSON, readable in any text editor. */
@@ -15,6 +16,9 @@ export type Backup = {
   /** Shared cards; missing in backups made before cards existed. */
   wallets?: LocalWallet[];
   topups?: LocalTopup[];
+  /** The trip plan; missing in backups made before it existed. */
+  planItems?: LocalPlanItem[];
+  planChecks?: LocalPlanCheck[];
 };
 
 export function buildBackup(input: Omit<Backup, "app" | "format">): Backup {
@@ -46,6 +50,8 @@ const BackupSchema = z.object({
   settlements: z.array(Settlement),
   wallets: z.array(Wallet).optional(),
   topups: z.array(Topup).optional(),
+  planItems: z.array(z.object({ id, tripId: id, kind: z.enum(["base", "place", "stay", "pack", "doc", "idea", "note"]), title: z.string().min(1).max(120), deleted: z.boolean(), version: z.number().int().min(0) }).passthrough()).optional(),
+  planChecks: z.array(z.object({ id, tripId: id, itemId: id, memberId: id, checked: z.boolean(), version: z.number().int().min(0) }).passthrough()).optional(),
 });
 
 /** Reads a backup file. Anything that isn't a NomadLedger backup, or is damaged, is refused whole. */
@@ -66,7 +72,7 @@ export function parseBackup(text: string): { ok: true; backup: Backup } | { ok: 
   const b = parsed.data as unknown as Backup;
   // Every person, expense and payment must belong to a trip in the same file.
   const tripIds = new Set(b.trips.map((t) => t.id));
-  const orphan = [...b.members, ...b.expenses, ...b.settlements, ...(b.wallets ?? []), ...(b.topups ?? [])].find((r) => !tripIds.has(r.tripId));
+  const orphan = [...b.members, ...b.expenses, ...b.settlements, ...(b.wallets ?? []), ...(b.topups ?? []), ...(b.planItems ?? []), ...(b.planChecks ?? [])].find((r) => !tripIds.has(r.tripId));
   if (orphan) return { ok: false, error: "The backup is incomplete (something belongs to a trip that isn't in it). Nothing was changed." };
   return { ok: true, backup: b };
 }

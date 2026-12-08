@@ -1,5 +1,7 @@
 /* NomadLedger service worker — makes the app open and work with no network. */
-const VERSION = "nl-v2";
+const VERSION = "nl-v3";
+// Friends' pages saved for no-signal moments. Kept across app updates; each page is replaced on every visit.
+const GUEST = "nl-guest";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 const MAX_ENTRIES = 300;
 
@@ -11,7 +13,7 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== GUEST).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );
 });
 
@@ -31,7 +33,27 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   // Data and auth always go to the network; the app's own outbox handles offline writes.
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/") || url.pathname.startsWith("/g/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
+
+  // A friend's trip page: always fresh when there's signal, the last copy they opened when there isn't.
+  if (url.pathname.startsWith("/g/")) {
+    if (req.mode !== "navigate") return;
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(GUEST);
+        try {
+          const res = await Promise.race([fetch(req), timeout(8000)]);
+          if (res && res.ok) { await cache.put(req.url, res.clone()); void trim(cache); }
+          return res;
+        } catch {
+          return (await cache.match(req.url, { ignoreVary: true }))
+            || (await cache.match(req.url, { ignoreSearch: true, ignoreVary: true }))
+            || new Response("<h1>No signal</h1><p>Open this link once with a connection to keep a copy on your phone.</p>", { status: 503, headers: { "content-type": "text/html" } });
+        }
+      })(),
+    );
+    return;
+  }
 
   // Page loads: network first (fresh app after a deploy), cached shell when offline or slow.
   if (req.mode === "navigate") {
@@ -55,7 +77,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       (async () => {
         const cache = await caches.open(VERSION);
-        const hit = await cache.match(req);
+        const hit = (await cache.match(req)) || (await caches.match(req));
         if (hit) return hit;
         const res = await fetch(req);
         if (res.ok) { await cache.put(req, res.clone()); void trim(cache); }

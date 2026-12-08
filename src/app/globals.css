@@ -255,3 +255,17 @@ body:has(.sheet) .toast { bottom: auto; top: calc(12px + env(safe-area-inset-top
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
 }
+
+/* Plan: round tick boxes. Group ticks show for everyone; packing ticks are personal. */
+.tick {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px;
+  border: 2px solid var(--border); background: var(--card); color: var(--on-brand);
+  transition: background 160ms var(--ease-spring), border-color 160ms, transform 160ms var(--ease-spring);
+}
+[aria-checked="true"] > .tick { background: var(--brand); border-color: var(--brand); transform: scale(1.04); }
+button:focus-visible > .tick { box-shadow: 0 0 0 3px var(--brand-soft); }
+@media (prefers-reduced-motion: reduce) { .tick { transition: none; } [aria-checked="true"] > .tick { transform: none; } }
+.tick.is-on { background: var(--brand); border-color: var(--brand); }
+/* Five tabs on a small phone: a touch smaller so labels keep some air. */
+.tabbar[data-count="5"] { gap: 2px; }
+.tabbar[data-count="5"] .tab { font-size: 13px; padding-inline: 2px; }

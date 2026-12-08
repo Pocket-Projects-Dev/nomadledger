@@ -43,6 +43,10 @@ export async function POST(req: NextRequest) {
       const { data, error } = await supabase.rpc("nl_apply_op", { p_op: op, p_entries: entries });
       return { data, error };
     },
+    async applyPlanOp(op) {
+      const { data, error } = await supabase.rpc("nl_apply_plan_op", { p_op: op });
+      return { data, error };
+    },
   });
   return NextResponse.json(response);
 }
