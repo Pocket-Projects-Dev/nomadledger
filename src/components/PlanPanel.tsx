@@ -13,7 +13,6 @@ import { Avatar, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { AreaRouteLink, FileRow, MapPreview, NoteText, OnlyBadge, StayView, TickButton, TodayCard, TripCalendarButton, chip, useOnline } from "./PlanBits";
 import { saveTextFile } from "@/lib/share/device";
 import { PinMap, PlanSearch } from "./PlanTools";
-import { DriveCard } from "./DriveCard";
 import { distanceKm } from "@/lib/plan/geo";
 import type { PlaceResult } from "@/lib/plan/places";
 
@@ -41,7 +40,7 @@ function useSavedFiles(hrefs: string[], bump: number): Set<string> {
 export function PlanPanel({ trip, members, items, checks }: {
   trip: LocalTrip; members: LocalMember[]; items: LocalPlanItem[]; checks: LocalPlanCheck[];
 }) {
-  // #/trip/<id>/docs (coming back from connecting Google Drive) opens straight on Docs.
+  // A link ending in #/trip/<id>/docs opens straight on Docs.
   const [view, setView] = useState<View>(() => (typeof window !== "undefined" && /^#\/?trip\/[^/]+\/docs/.test(window.location.hash) ? "docs" : "itinerary"));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [packFor, setPackFor] = useState<LocalPlanItem | null>(null);
@@ -248,7 +247,6 @@ export function PlanPanel({ trip, members, items, checks }: {
         </>
       ) : (
         <>
-          <DriveCard tripId={trip.id} />
           {withFiles.length ? (
             <div className="card flex items-center gap-3 p-3">
               <CloudDownload size={20} className="shrink-0 text-brand" />
@@ -260,16 +258,6 @@ export function PlanPanel({ trip, members, items, checks }: {
                 {savingAll ? "Saving…" : saved.size === withFiles.length ? "All saved" : "Save all"}
               </button>
             </div>
-          ) : null}
-          {bases.some((b) => stayOf(b.id)) ? (
-            <section className="card p-4" aria-label="Where we're staying">
-              <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
-              {route ? <a className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={route} target="_blank" rel="noreferrer"><Route size={15} /> Route through all stays</a> : null}
-              {bases.map((b) => stayOf(b.id)).map((s, i) => s ? (
-                <StayView key={s.id} stay={s} base={bases[i]} showBase defaultOpen onEdit={() => setDraft(s)}
-                  fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />
-              ) : null)}
-            </section>
           ) : null}
           {docs.map((d) => (
             <section key={d.id} className="card p-4" aria-label={d.title}>
@@ -295,8 +283,18 @@ export function PlanPanel({ trip, members, items, checks }: {
             <button className="btn btn-quiet" onClick={() => setPersonal(true)}><Users size={16} /> Personal files</button>
           </div>
           <p className="px-1 text-[12px] text-muted">
-            Everyone on the trip link sees documents marked &quot;Everyone&quot;. Passports, ETAs and visas: use Personal files, so each opens only from that person&apos;s own link.
+            Everyone on the trip link sees documents marked &quot;Everyone&quot;. Passports, ETAs and visas: use Personal files, so each opens only for that person once they sign in with their date of birth.
           </p>
+          {bases.some((b) => stayOf(b.id)) ? (
+            <section className="card p-4" aria-label="Where we're staying">
+              <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
+              {route ? <a className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={route} target="_blank" rel="noreferrer"><Route size={15} /> Route through all stays</a> : null}
+              {bases.map((b) => stayOf(b.id)).map((s, i) => s ? (
+                <StayView key={s.id} stay={s} base={bases[i]} showBase defaultOpen onEdit={() => setDraft(s)}
+                  fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />
+              ) : null)}
+            </section>
+          ) : null}
         </>
       )}
 
@@ -498,7 +496,7 @@ function ItemSheet({ draft, onClose, trip, members, via }: { draft: Draft | null
         <Segmented<"all" | "some"> label="Who can open it" value={onlySome ? "some" : "all"} onChange={(v) => setOnlySome(v === "some")}
           options={[{ value: "all", label: "Everyone on the trip" }, { value: "some", label: "Only some people" }]} />
         {onlySome ? (<>
-          <p className="mt-2 text-[13px] text-muted">Only they can open it, from their own link. You always can.</p>
+          <p className="mt-2 text-[13px] text-muted">Only they can open it, after signing in with their date of birth. You always can.</p>
           <PeoplePicker people={people} selected={assignees} onChange={setAssignees} />
         </>) : hasFile ? <p className="mt-2 text-[13px] text-[var(--accent)]">Anyone with the trip link can open this file. If it shows passport numbers or birthdays, choose &quot;Only some people&quot;.</p> : null}
       </>) : null}
@@ -529,7 +527,7 @@ function PeoplePicker({ people, selected, onChange, single }: { people: LocalMem
   );
 }
 
-/** One file per person (ETAs, visas, passports): each opens only from that person's own link. */
+/** One file per person (ETAs, visas, passports): each opens only for that person once they've signed in. */
 function PersonalFilesSheet({ open, onClose, trip, members }: { open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[] }) {
   const [label, setLabel] = useState("Sri Lanka ETA");
   const [rows, setRows] = useState<Array<{ file: File; memberId: string; status: string }>>([]);
@@ -565,7 +563,7 @@ function PersonalFilesSheet({ open, onClose, trip, members }: { open: boolean; o
   return (
     <Sheet open onClose={onClose} title="Personal files"
       footer={<button className="btn btn-primary w-full" disabled={!ready || busy || !online} onClick={() => void run()}>{busy ? "Uploading…" : `Upload ${rows.length || ""} ${rows.length === 1 ? "file" : "files"}`}</button>}>
-      <p className="text-[14px] text-muted">Pick everyone&apos;s files at once (one per person). Each becomes a document only that person can open, from their own link.</p>
+      <p className="text-[14px] text-muted">Pick everyone&apos;s files at once (one per person). Each becomes a document only that person can open, once they sign in with their date of birth.</p>
       <label className="label mt-4" htmlFor="pf-label">Call them</label>
       <input id="pf-label" className="field" maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} />
       <button type="button" className="btn btn-quiet mt-3 w-full" disabled={busy || !online} onClick={() => pickRef.current?.click()}><Paperclip size={15} /> Choose files</button>
@@ -641,7 +639,7 @@ function ImportSheet({ plan, onClose, trip, members, items }: { plan: PlanFile |
   const updating = items.some((i) => !i.deleted);
   const run = () => submit(async () => {
     const r = await importPlan(trip.id, plan, addPeople);
-    toast([r.added ? `Added ${r.added}` : null, r.updated ? `updated ${r.updated}` : null].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + (r.people ? `, and ${r.people} people` : "") + (r.added || r.updated || r.people ? "." : "Nothing new in that file."));
+    toast([r.added ? `Added ${r.added} to the plan` : null, r.updated ? `updated ${r.updated}` : null].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + (r.people ? `, and ${r.people} people` : "") + (r.added || r.updated || r.people ? "." : "Nothing new in that file."));
     onClose();
   });
   return (

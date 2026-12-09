@@ -5,7 +5,7 @@ import { planItemFromRow } from "@/lib/local/rows";
 import { mapsLink } from "@/lib/plan/ids";
 import { isNow, packLabel, sortStops, stopDates, todayInfo, whoTicks } from "@/lib/plan/format";
 import { pinLink, pinOf, routeLink, type Pin } from "@/lib/plan/pins";
-import { guestFileHref } from "@/lib/plan/fileinfo";
+import { guestFileHref, type GuestAuth } from "@/lib/plan/fileinfo";
 import type { LocalPlanItem } from "@/lib/local/types";
 import { applyQueue, enqueue, queueKey, readQueue, writeQueue, type Queued } from "@/lib/plan/guestQueue";
 import { AreaRouteLink, FileRow, NoteText, OnlyBadge, StayView, TickButton, TodayCard, TripCalendarButton, chip } from "./PlanBits";
@@ -25,12 +25,12 @@ const localDay = () => {
 /**
  * The plan on a friend's page. Anyone with the link can read it; on their own page (?p=) a friend
  * can tick places off, tick their own packing, and add places, ideas and things to pack.
- * Documents marked for some people only reach this page when it's that person's own link (the
- * server leaves the rest out). Ticks are sent straight away; with no signal they're undone and
+ * Documents marked for some people only reach this page once that person has signed in (date of
+ * birth) or opened their own link (the server leaves the rest out). Ticks are sent straight away; with no signal they're undone and
  * the friend is told. Files opened once stay on the phone for no-signal moments.
  */
 export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: initialItems, checks: initialChecks, defaultView, verified }: {
-  token: string; tripId: string; tripName: string; meId: string | null; auth: { p: string; k: string } | null; verified: boolean;
+  token: string; tripId: string; tripName: string; meId: string | null; auth: GuestAuth | null; verified: boolean;
   people: Person[]; items: LocalPlanItem[]; checks: Check[]; defaultView: View;
 }) {
   const [view, setView] = useState<View>(defaultView);
@@ -106,7 +106,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
 
   async function send(body: Record<string, unknown>): Promise<{ ok: boolean; network?: boolean; row?: Record<string, unknown> | null; error?: string }> {
     try {
-      const res = await fetch(`/g/${token}/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, memberId: meId }) });
+      const res = await fetch(`/g/${token}/plan`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, memberId: meId, ...(auth ? ("k" in auth ? { k: auth.k } : { s: auth.s }) : {}) }) });
       if (res.status >= 500) return { ok: false, network: true };
       const json = (await res.json().catch(() => null)) as { ok: boolean; row?: Record<string, unknown> | null; error?: string } | null;
       return json ?? { ok: false, network: true };
@@ -246,7 +246,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
           {queue.length === 1 ? "1 change" : `${queue.length} changes`} saved on this phone{offline ? ", waiting for signal." : sending ? ", sending…" : ", sending soon."}
         </p>
       ) : null}
-      {!meId ? <p className="mb-3 text-[13px] text-muted">Pick your name above to tick things off and add ideas.</p> : null}
+      {!meId ? <p className="mb-3 text-[13px] text-muted">Tap your name at the top to tick things off and add ideas.</p> : null}
       {info ? <div className="mb-3"><TodayCard info={info} tripName={tripName} stayOf={stayOf} routeHref={route} extra={info.phase === "before" ? meter : null} /></div> : null}
       <button className="mb-3 flex w-full items-center gap-2 rounded-xl border border-line bg-card px-3 py-2.5 text-left text-[15px] text-muted" onClick={() => setSearching(true)}>
         <SearchIcon size={17} /> Search the trip or find a place
@@ -360,9 +360,10 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
               <p className="flex items-center gap-1.5 px-1 text-[13px] font-semibold text-muted"><Lock size={13} /> Only you{myDocs.some((d) => d.assigneeIds.length > 1) ? " and a few others" : ""} can open these</p>
               {myDocs.map(docCard)}
             </div>
-          ) : meId && !verified ? (
-            <p className="rounded-xl border border-line bg-card p-3 text-[13px] text-muted">Your own documents (like your ETA) open only from the personal link {people.find((x) => x.isOwner)?.name.split(/\s+/)[0] ?? "the trip owner"} sent you. Open that link once on this phone.</p>
+          ) : !meId ? (
+            <p className="rounded-xl border border-line bg-card p-3 text-[13px] text-muted">Your own documents (like your ETA) show here once you tap your name at the top and type your date of birth.</p>
           ) : null}
+          {groupDocs.map(docCard)}
           {stays.length ? (
             <div className="card p-4">
               <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
@@ -370,7 +371,6 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
               {stays.map(({ s, b }) => <StayView key={s.id} stay={s} base={b} tripName={tripName} showBase defaultOpen fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />)}
             </div>
           ) : null}
-          {groupDocs.map(docCard)}
         </div>
       )}
     </section>

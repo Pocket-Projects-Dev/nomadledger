@@ -1,6 +1,6 @@
 import { type NextRequest } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase/admin";
-import { canSee, resolveViewer } from "@/lib/share/keys";
+import { canSee, cookieName, viewerFor } from "@/lib/share/keys";
 
 export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,7 +11,7 @@ const text = (status: number, msg: string) =>
 /**
  * A friend opens or downloads a document's file. The file never gets a public link: the server
  * checks the share link, that the item is in this trip, and (for "only these people" documents)
- * the person's own link key, then passes the file through.
+ * that the person signed in with their date of birth or holds their own link key, then passes the file through.
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ token: string; itemId: string }> }) {
   const { token, itemId } = await params;
@@ -26,9 +26,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   if (!item || item.deleted || !item.file_path) return text(404, "That file isn't here any more.");
 
   const q = req.nextUrl.searchParams;
-  const viewer = resolveViewer(token, { p: q.get("p"), k: q.get("k") }, req.cookies.get(`nl_me_${token}`)?.value);
+  const viewer = await viewerFor(admin, token, { p: q.get("p"), k: q.get("k"), s: q.get("s") }, req.cookies.get(cookieName(token))?.value);
   const { data: owner } = await admin.from("members").select("id").eq("trip_id", trip.id).eq("is_owner", true).eq("deleted", false).maybeSingle();
-  if (!canSee(item, viewer, owner?.id ? String(owner.id) : null)) return text(403, "This document is only for the people it's shared with. Open the link that was sent to you.");
+  if (!canSee(item, viewer, owner?.id ? String(owner.id) : null)) return text(403, "This document is only for the people it's shared with. Open the trip link, tap your name and type your date of birth.");
 
   const { data: blob, error } = await admin.storage.from("trip-files").download(String(item.file_path));
   if (error || !blob) return text(502, "Couldn't fetch the file. Try again in a minute.");

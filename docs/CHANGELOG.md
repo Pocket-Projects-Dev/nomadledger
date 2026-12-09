@@ -1,5 +1,34 @@
 # Changelog
 
+## v13 · 9 Dec 2026 · Friends sign in with their date of birth, Drive removed, phone fixes
+
+**Run first, in Supabase → SQL Editor:** `database/migrations/013_guest_sign_in.sql`, then `database/health/health_check.sql` (expect "version 13" and no FAIL).
+**Files to delete by hand:** the `src/lib/drive` folder, the `src/app/api/drive` folder, `src/components/DriveCard.tsx`, `src/tests/drive.test.ts`.
+**Vercel:** delete `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (nothing reads them any more). Nothing new to add.
+
+### Friends sign in with their date of birth
+- The trip link now opens with **Who are you?** Friends tap their name and type their date of birth once (day/month/year, slashes added for them; iPhone's birthday autofill works too). Their phone remembers them: their share, packing, ticks and their own documents (ETAs, the Acko PDF).
+- **People → Friends' sign-in**: type each friend's date (online). Shows who has signed in, when and on what phone; **Sign out everywhere**, **Unlock**, **Remove**.
+- Dates are never stored as dates: the server keeps a keyed fingerprint (HMAC with the server's secret), in a table only the server can read. Never sent to any browser, never logged.
+- Wrong tries per person: 4 free, then 15 minutes after each, locked after 10 until you unlock.
+- Ticking and adding on friends' pages now needs a signed-in friend (before, anyone with the link could tick as anyone).
+- Personal links you already sent keep working, without a date of birth. They've moved under **Personal links (optional)**.
+- **Not you? Sign out** on a friend's page forgets them on that phone and deletes the page and files it saved for no-signal use.
+
+### Google Drive sync removed
+- The Drive card, its server routes and code are gone. Migration 012's tables stay (empty, unused); the health check says so.
+
+### Phone fixes (see the audit in the delivery notes)
+- Plan → Docs (yours and friends'): documents first (emergency numbers, insurance, ETA), stays and their maps after.
+- Friend's page: **Pay now ↓** in the top card jumps to what they owe, past the plan.
+- **Turn off link** asks first and says what it breaks.
+- Text buttons that were meant to be green (or grey, or red) showed as plain black text app-wide, so they didn't look tappable. Fixed in one CSS line; sizes unchanged.
+- Sign-in screen: the NomadLedger title no longer runs into "Works offline" on a 390 px phone.
+- Copy: documents "open once they sign in with their date of birth" instead of "from their own link"; plan import says "Added 56 to the plan".
+
+### Untouched
+- Money code, the ledger, `nl_apply_op`, `nl_apply_plan_op`, migrations 001–012, the service worker and `package-lock.json`.
+
 ## v12 · 9 Dec 2026 · Calendar, area routes, Drive backups
 
 **Run first:** nothing. No database change (still version 12).

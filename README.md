@@ -12,7 +12,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - A trip plan: itinerary, stays with maps, packing list and documents (real PDFs and photos, some only for one person). Friends tick things off and add ideas from their link, offline too
 - Search across the whole trip (works offline), plus OpenStreetMap place search; Google map previews (online); an offline pin map with your GPS position
 - Live sync: friends' pages update by themselves; changes made with no signal send when they're back online
-- Optional two-way Google Drive sync for documents: a folder per person, files friends drop in Drive show up as documents only they can open (off until you add the Google settings in Vercel). Each sync also keeps a Google Sheet of expenses and a backup file in your Drive
+- Friends sign in by tapping their name and typing their date of birth once; checked on the server, wrong tries limited, and you can sign anyone out of every phone
 - Itinerary to calendar (each stay as a Google Calendar event, or the whole trip as one calendar file) and a Google Maps route for each area, nearest place first
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
 - Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
@@ -30,7 +30,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | `src/lib/sync` | Outbox rules, sync engine, shared contract |
 | `src/lib/local` | The on-device database and every write the app makes |
 | `src/app/api/sync` | The server end of sync |
-| `src/lib/drive`, `src/app/api/drive` | Google Drive sync: sign-in, encrypted token, Drive calls, the sync rules (pure, tested) |
+| `src/lib/share` | Friends' sign-in (date of birth, sign-in keys, personal links) and share messages |
 | `src/app/g/[token]` | The page friends see: balances, pay by UPI, and the trip plan |
 | `src/components` | Screens |
 | `public/sw.js` | Service worker that makes the app open offline |

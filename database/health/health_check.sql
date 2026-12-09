@@ -13,6 +13,7 @@ tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when to_regclass('public.guest_access') is not null and to_regprocedure('public.nl_guest_signin(uuid,uuid,text,text,text)') is not null then 13
     when to_regclass('public.drive_files') is not null and to_regclass('public.drive_links') is not null then 12
     when exists (select 1 from information_schema.columns where table_schema='public' and table_name='plan_items' and column_name='file_path') then 11
     when to_regclass('public.plan_checks') is not null then 10
@@ -30,8 +31,8 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 12 then 'PASS' else 'FAIL' end as status,
-         case when v = 12 then 'Database is on version 12 (001–012 all run)'
+         case when v = 13 then 'PASS' else 'FAIL' end as status,
+         case when v = 13 then 'Database is on version 13 (001–013 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
@@ -306,7 +307,7 @@ c_stamp as (
               else 'Friends'' pages refresh through the app''s server only' end
 ),
 c_drive as (
-  select 'Drive: token and file map locked to the server',
+  select 'Drive (removed in v13): old tables locked to the server',
          case when to_regclass('public.drive_links') is null or to_regclass('public.drive_files') is null then
                 case when (select v from schema_version) >= 12 then 'FAIL' else 'INFO' end
               when bool_or(not c.relrowsecurity) then 'FAIL'
@@ -321,12 +322,36 @@ c_drive as (
                 then 'Signed-in or signed-out users can reach a Drive table (the Google token is in it); re-run migration 012 now'
               when (select count(*) from pg_policies where schemaname = 'public' and tablename in ('drive_links', 'drive_files')) > 0
                 then 'A Drive table has access rules; it must have none. Re-run migration 012'
-              else format('Server only; %s trip(s) connected, %s file(s) mapped',
+              else format('Server only and unused since v13; %s trip(s), %s file(s) left over (harmless)',
                           (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.drive_links', false, true, '')))[1]::text,
                           (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.drive_files where item_id is not null', false, true, '')))[1]::text) end
   from (select 1) x
   left join pg_class c on c.oid in (coalesce(to_regclass('public.drive_links')::oid, 0), coalesce(to_regclass('public.drive_files')::oid, 0))
   left join (values ('anon'), ('authenticated')) r(role) on c.oid is not null
+),
+c_guest as (
+  select 'Friends'' sign-in: dates of birth locked to the server',
+         case when to_regclass('public.guest_access') is null then case when (select v from schema_version) >= 13 then 'FAIL' else 'INFO' end
+              when not (select relrowsecurity from pg_class where oid = to_regclass('public.guest_access')) then 'FAIL'
+              when exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'guest_access') then 'FAIL'
+              when has_table_privilege('anon', 'public.guest_access', 'SELECT') or has_table_privilege('authenticated', 'public.guest_access', 'SELECT')
+                or has_table_privilege('anon', 'public.guest_access', 'UPDATE') or has_table_privilege('authenticated', 'public.guest_access', 'UPDATE') then 'FAIL'
+              when exists (select 1 from (values ('public.nl_guest_signin(uuid,uuid,text,text,text)'), ('public.nl_guest_access_admin(uuid,uuid,uuid,text,text,text)'), ('public.nl_guest_access_list(uuid,uuid)')) f(sig)
+                           where to_regprocedure(f.sig) is null or has_function_privilege('anon', f.sig, 'execute') or has_function_privilege('authenticated', f.sig, 'execute')) then 'FAIL'
+              else 'PASS' end,
+         case when to_regclass('public.guest_access') is null then 'Date-of-birth sign-in arrives with migration 013'
+              when not (select relrowsecurity from pg_class where oid = to_regclass('public.guest_access')) then 'Row level security is OFF on guest_access; re-run migration 013 now'
+              when exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'guest_access') then 'guest_access has access rules; it must have none. Re-run migration 013'
+              when has_table_privilege('anon', 'public.guest_access', 'SELECT') or has_table_privilege('authenticated', 'public.guest_access', 'SELECT')
+                or has_table_privilege('anon', 'public.guest_access', 'UPDATE') or has_table_privilege('authenticated', 'public.guest_access', 'UPDATE')
+                then 'Signed-in or signed-out users can reach guest_access; re-run migration 013 now'
+              when exists (select 1 from (values ('public.nl_guest_signin(uuid,uuid,text,text,text)'), ('public.nl_guest_access_admin(uuid,uuid,uuid,text,text,text)'), ('public.nl_guest_access_list(uuid,uuid)')) f(sig)
+                           where to_regprocedure(f.sig) is null or has_function_privilege('anon', f.sig, 'execute') or has_function_privilege('authenticated', f.sig, 'execute'))
+                then 'A sign-in function is missing or callable directly; re-run migration 013'
+              else format('Server only; %s of %s friends have a date of birth set, %s locked after wrong tries',
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.guest_access where dob_hash is not null', false, true, '')))[1]::text,
+                          (select count(*) from public.members where not is_owner and not deleted),
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.guest_access where locked_until > now()', false, true, '')))[1]::text) end
 ),
 c_ops as (
   select 'Sync: retry log size',
@@ -353,7 +378,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_guest union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail

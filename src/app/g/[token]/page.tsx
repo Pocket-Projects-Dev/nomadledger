@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { GuestRemember } from "@/components/GuestRemember";
 import { GuestLive } from "@/components/GuestLive";
-import { canSee, personalKey, resolveViewer, type Viewer } from "@/lib/share/keys";
+import { GuestSignIn, GuestSignOut } from "@/components/GuestSignIn";
+import { canSee, cookieName, proofQuery, viewerFor, type Viewer } from "@/lib/share/keys";
 import QRCode from "qrcode";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
@@ -20,30 +21,34 @@ export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f-]{36}$/i;
 
 /**
- * Who this page is for: ?p= (and their key ?k=) in the link, else whoever last opened their link
- * on this phone. "verified" means they hold that person's own key, which private documents need.
+ * Who this page is for: a person who signed in on this phone with their date of birth, or opened their
+ * own personal link (?p= with ?k=), or a home-screen icon (?p= with ?s=). "verified" means they proved
+ * it, which their page, private documents, ticks and adds need. A ?p= without proof only picks whose
+ * date of birth the page asks for.
  */
-async function whoIsIt(token: string, q: { p?: string; k?: string }, switching: boolean): Promise<Viewer> {
-  if (switching) return { memberId: null, verified: false, fromLink: false };
-  return resolveViewer(token, q, (await cookies()).get(`nl_me_${token}`)?.value);
+async function whoIsIt(admin: NonNullable<ReturnType<typeof getAdminSupabase>>, token: string, q: { p?: string; k?: string; s?: string }, switching: boolean): Promise<Viewer> {
+  if (switching) return { memberId: null, verified: false, fromLink: false, proof: null };
+  return viewerFor(admin, token, q, (await cookies()).get(cookieName(token))?.value);
 }
 
-export async function generateMetadata({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; k?: string; switch?: string }> }): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; k?: string; s?: string; switch?: string }> }): Promise<Metadata> {
   const { token } = await params;
-  const { p, k, switch: sw } = await searchParams;
-  const who = UUID.test(token) ? await whoIsIt(token, { p, k }, !!sw) : null;
-  const key = who?.verified && who.memberId ? personalKey(token, who.memberId) : null;
+  const { p, k, s, switch: sw } = await searchParams;
+  const admin = UUID.test(token) ? getAdminSupabase() : null;
+  const who = admin ? await whoIsIt(admin, token, { p, k, s }, !!sw) : null;
+  // The home-screen icon opens this person's own page, signed in (only once they've proved who they are).
+  const q = who?.verified && who.memberId ? proofQuery(who.memberId, who.proof) : "";
   return {
     title: "Trip plan and balances · NomadLedger",
     robots: { index: false, follow: false },
-    manifest: UUID.test(token) ? `/g/${token}/manifest${who?.memberId ? `?p=${who.memberId}${key ? `&k=${key}` : ""}` : ""}` : undefined,
+    manifest: UUID.test(token) ? `/g/${token}/manifest${q ? `?${q}` : ""}` : undefined,
     appleWebApp: { capable: true, title: "Our trip", statusBarStyle: "default" },
   };
 }
 
-export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; k?: string; claimed?: string; claim_error?: string; switch?: string; all?: string }> }) {
+export default async function GuestPage({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ p?: string; k?: string; s?: string; claimed?: string; claim_error?: string; switch?: string; all?: string }> }) {
   const { token } = await params;
-  const { p, k, claimed, claim_error: claimError, switch: switching, all } = await searchParams;
+  const { p, k, s: sk, claimed, claim_error: claimError, switch: switching, all } = await searchParams;
   if (!UUID.test(token)) return <Message title="Link not found" body="Check the link, or ask the trip owner for a new one." />;
 
   const admin = getAdminSupabase();
@@ -77,11 +82,17 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   const cardSpent = (id: string) => expenses.filter((x) => x.walletId === id).reduce((a, x) => a + BigInt(x.baseAmount), 0n);
   const name = (id: string) => allMembers.find((x) => x.id === id)?.displayName ?? "Someone";
   const money = (v: bigint) => formatMoney(v, trip.baseCurrency);
-  const who = await whoIsIt(token, { p, k }, !!switching || !!all);
-  // A link keeps working for someone removed from the trip (they may still owe); a remembered phone doesn't.
-  const me: LocalMember | undefined = who.memberId ? allMembers.find((x) => x.id === who.memberId && (who.fromLink || !x.deleted)) : undefined;
-  const verified = !!me && !me.deleted && who.verified;
-  const myKey = verified ? personalKey(token, me!.id) : null;
+  const signedIn = await whoIsIt(admin, token, { p, k, s: sk }, !!switching);
+  const signedInMember = signedIn.verified && signedIn.memberId ? allMembers.find((x) => x.id === signedIn.memberId) : undefined;
+  // ?all=1: the whole trip, as anyone with the link sees it, even when this phone is signed in.
+  const who: Viewer = all ? { memberId: null, verified: false, fromLink: false, proof: null } : signedIn;
+  // Only a person who proved who they are gets their own page. A personal link keeps working for
+  // someone removed from the trip (they may still owe); a remembered phone doesn't.
+  const me: LocalMember | undefined = who.verified && who.memberId ? allMembers.find((x) => x.id === who.memberId && (who.fromLink || !x.deleted)) : undefined;
+  const verified = !!me && !me.deleted;
+  const proof = verified ? who.proof ?? null : null;
+  // Named in the link (or remembered from before v13) but not proved yet: ask that person's date of birth.
+  const ask = !me && !all && who.memberId ? allMembers.find((x) => x.id === who.memberId && !x.deleted && !x.isOwner)?.id ?? null : null;
 
   const transfers = await Promise.all(
     sum.transfers
@@ -112,7 +123,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   const firstStop = planItems.filter((x) => x.kind === "base" && x.startsOn).map((x) => x.startsOn!).sort()[0];
   const plan = planItems.length ? (
     <GuestPlan token={token} tripId={trip.id} tripName={trip.name} meId={me && !me.deleted ? me.id : null} verified={verified}
-      auth={verified && myKey ? { p: me!.id, k: myKey } : null}
+      auth={verified && proof ? { p: me!.id, ...proof } : null}
       people={members.map((x) => ({ id: x.id, name: x.displayName, isOwner: x.isOwner }))}
       items={planItems} checks={planChecks}
       defaultView={firstStop && todayHere < firstStop && planItems.some((x) => x.kind === "pack") ? "packing" : "itinerary"} />
@@ -128,6 +139,10 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
             <>
               <p className="pass-amount text-[34px]">{myBalance < 0n ? money(-myBalance) : myBalance > 0n ? money(myBalance) : "All square"}</p>
               <p className="pass-kicker mt-1">{myBalance < 0n ? `${first}, this is what you owe` : myBalance > 0n ? `${first}, you're owed this` : `${first}, you're settled up`}</p>
+              {/* Paying is the thing friends do most; the plan sits above it, so jump straight there. */}
+              {transfers.some((t) => t.from === me.id) ? (
+                <a href="#settle" className="mt-3 inline-flex min-h-[40px] items-center rounded-xl bg-[var(--on-brand)] px-4 text-[15px] font-semibold text-brand">Pay now ↓</a>
+              ) : null}
             </>
           ) : (
             <p className="pass-amount text-[30px]">Shared trip</p>
@@ -140,9 +155,12 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
       </section>
 
       <GuestLive token={token} stamp={stamp} />
-      <GuestRemember token={token} meId={me && !me.deleted ? me.id : null} personalKey={myKey} forget={!!switching} />
-      {me ? (
-        <p className="-mt-3 mb-4 text-right text-[13px] text-muted">Not {first}? <a className="text-brand underline-offset-2 hover:underline" href="?switch=1">Switch</a></p>
+      {/* Opened from a personal link or the home-screen icon: remember the person on this phone. */}
+      <GuestRemember token={token} meId={verified && who.fromLink ? me!.id : null} proofKey={verified && who.fromLink && proof ? ("k" in proof ? proof.k : proof.s) : null} />
+      {me && !me.deleted ? (
+        <div className="-mt-3 mb-4 flex justify-end"><GuestSignOut token={token} first={first ?? "you"} /></div>
+      ) : all && signedInMember ? (
+        <p className="-mt-3 mb-4 text-right text-[14px]"><a className="inline-flex min-h-[44px] items-center font-semibold text-brand" href={`/g/${token}`}>Back to your page</a></p>
       ) : null}
 
       {claimed ? (
@@ -152,20 +170,14 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
         <p className="mb-5 rounded-xl border border-line bg-card p-3 text-[14px] text-owe" role="alert">{claimError}</p>
       ) : null}
 
-      {!me ? (
-        <section className="mb-6">
-          <p className="mb-2 text-[15px] font-semibold">Who are you? See just your share:</p>
-          <div className="flex flex-wrap gap-2">
-            {members.filter((x) => !x.isOwner).map((x) => (
-              <a key={x.id} className="chip" href={`?p=${x.id}`}>{x.displayName}</a>
-            ))}
-          </div>
-        </section>
+      {!me && !(all && signedInMember) ? (
+        <GuestSignIn token={token} ask={ask} ownerFirst={members.find((x) => x.isOwner)?.displayName.split(/\s+/)[0] ?? "the trip owner"}
+          people={members.filter((x) => !x.isOwner).map((x) => ({ id: x.id, name: x.displayName }))} />
       ) : null}
 
       {!trip.closedAt ? plan : null}
 
-      <h2 className="display mb-2 text-[20px] font-bold">{me ? (transfers.length ? "To settle up" : "Nothing to pay") : "Who pays whom"}</h2>
+      <h2 id="settle" className="display mb-2 scroll-mt-4 text-[20px] font-bold">{me ? (transfers.length ? "To settle up" : "Nothing to pay") : "Who pays whom"}</h2>
       {transfers.length === 0 ? (
         <p className="card p-4 text-muted">{me ? "You don't owe anyone right now." : "Everyone is square."}</p>
       ) : (
@@ -255,7 +267,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
               const v = sum.balances[x.id] ?? 0n;
               return (
                 <li key={x.id} className="flex justify-between px-4 py-3">
-                  <a href={`?p=${x.id}`} className="underline-offset-2 hover:underline">{x.displayName}</a>
+                  <span>{x.displayName}</span>
                   <span className={`num font-semibold ${v > 0n ? "text-owed" : v < 0n ? "text-owe" : "text-muted"}`}>
                     {v > 0n ? "is owed " : v < 0n ? "owes " : ""}{money(v < 0n ? -v : v)}
                   </span>

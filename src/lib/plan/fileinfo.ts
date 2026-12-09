@@ -49,8 +49,12 @@ export function fileHref(item: { id: string; version: number; filePath?: string 
     : `/api/plan/file/${item.id}?v=${v}${dl}`;
 }
 
-/** A friend's page: the trip link's file address, with their own key when they have it. */
-export function guestFileHref(token: string, item: { id: string; version: number; filePath?: string | null }, auth: { p: string; k: string } | null, download = false): string {
+/** Proof a friend carries in file links: their personal link's key (k) or their sign-in key (s). */
+export type GuestAuth = { p: string; k: string } | { p: string; s: string };
+
+/** A friend's page: the trip link's file address, with their own key when they have one. */
+export function guestFileHref(token: string, item: { id: string; version: number; filePath?: string | null }, auth: GuestAuth | null, download = false): string {
   const v = encodeURIComponent((item.filePath ?? "").split("/").pop() ?? String(item.version));
-  return `/g/${token}/file/${item.id}?${auth ? `p=${auth.p}&k=${auth.k}&` : ""}v=${v}${download ? "&dl=1" : ""}`;
+  const proof = auth ? `p=${auth.p}&${"k" in auth ? `k=${auth.k}` : `s=${auth.s}`}&` : "";
+  return `/g/${token}/file/${item.id}?${proof}v=${v}${download ? "&dl=1" : ""}`;
 }

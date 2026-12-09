@@ -80,7 +80,10 @@ body {
 }
 :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
 *, *::before, *::after { box-sizing: inherit; }
-button { font: inherit; color: inherit; }
+button { font: inherit; }
+/* Colour in the base layer, so colour classes on a button (text-brand, text-muted…) show as written.
+   Unlayered, it beat them: tappable text links rendered as plain black text. */
+@layer base { button { color: inherit; } }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 8px; }
 
 .num { font-variant-numeric: tabular-nums; }

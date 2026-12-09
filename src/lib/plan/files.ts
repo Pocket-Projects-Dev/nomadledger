@@ -31,7 +31,7 @@ export async function prepareFile(file: File): Promise<{ ok: true; blob: Blob; n
   const type = typeOf(file);
   if (!type) return { ok: false, error: `${file.name}: only PDFs and photos (JPG, PNG, WebP, HEIC).` };
   if (file.size <= MAX_BYTES) return { ok: true, blob: file, name: file.name, type };
-  if (type === "application/pdf") return { ok: false, error: `${file.name} is ${sizeText(file.size)}. PDFs can be up to 4 MB: compress it (e.g. ilovepdf.com) or link it from Drive.` };
+  if (type === "application/pdf") return { ok: false, error: `${file.name} is ${sizeText(file.size)}. PDFs can be up to 4 MB: compress it (e.g. ilovepdf.com) or add it as a link instead.` };
   const small = await shrinkImage(file);
   if (!small) return { ok: false, error: `${file.name} is ${sizeText(file.size)} and couldn't be shrunk. Photos can be up to 4 MB.` };
   return { ok: true, blob: small, name: file.name.replace(/\.[^.]+$/, "") + ".jpg", type: "image/jpeg" };

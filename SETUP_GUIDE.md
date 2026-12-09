@@ -38,11 +38,11 @@ Dashboard menu names can shift slightly over time. If a label doesn't match exac
 5. Tick them off in `database/MIGRATIONS_LOG.md`.
 
 ### 2c. Let iPhones sign in with a code
-On iPhone, a sign-in *link* opens Safari instead of the installed app. A 6-digit *code* typed into the app avoids that.
+On iPhone, a sign-in *link* opens Safari instead of the installed app. A *code* typed into the app avoids that.
 1. Go to **Authentication → Emails** (email templates).
-2. Open the **Magic Link** template. Add this line near the top of the message body:
+2. Open the **Magic link or OTP** template (older dashboards: **Magic Link**). Add this line at the top of the message body:
    `Your sign-in code: {{ .Token }}`
-3. Do the same in the **Confirm signup** template, which is what first-time users receive.
+3. Do the same in the **Confirm sign up** template, which is what first-time users receive.
 4. Save both.
 
 ### 2d. Allowed web addresses
@@ -135,51 +135,20 @@ The app shows Google map previews without any key. A key switches them to Google
 
 The key is visible in the app's code by design (every Google embed key is); the website and API restrictions are what protect it.
 
-## Optional: Google Drive sync
+## Friends' sign-in (date of birth)
 
-Two-way sync between Plan → Docs and a Drive folder. Off until both Google settings below are in Vercel; without them the app is exactly as before. No secret ever goes in chat or in the repo: they go straight into Vercel.
+Needs migration `013_guest_sign_in.sql` (run it, then the health check: expect "version 13" and no FAIL).
 
-**First, in Supabase:** run `database/migrations/012_drive_sync.sql`, then the health check (expect "version 12" and no FAIL).
+1. Open the trip → **People** → **Friends' sign-in** → **Add dates of birth**.
+2. Type each friend's date as day/month/year (for example `12031998`; the slashes appear by themselves) → **Save**. You need signal. Each date goes to the server as a coded fingerprint: it isn't stored on your phone, it isn't in the database as a date, and nobody (you included) can read it back. If one's wrong, type it again.
+3. Send the trip link to the group (**People → WhatsApp**). Each friend opens it, taps their name, types their date of birth once, and their phone remembers them: their share, their packing, their own documents (ETAs, the Acko PDF).
+4. The card shows who has signed in, when and on what phone. **Sign out everywhere** logs a person out on every phone (use it if someone who shouldn't have got in did). **Unlock** clears wrong tries.
 
-**In Google Cloud** (console.cloud.google.com, project `nomadledger`, signed in with your own Gmail):
+Wrong tries: 4 free, then 15 minutes' wait after each, and after 10 the person is locked until you tap **Unlock**. Personal links you already sent keep working and open without a date of birth. Turning the trip link off and on signs everyone out and changes every link.
 
-1. **☰ → APIs & Services → Library** → search **Google Drive API** → **Enable**.
-2. **☰ → Google Auth Platform → Branding:** app name `NomadLedger`, user support email and developer contact email = your Gmail → **Save**.
-3. **Audience:** user type **External** → **Publish app** → confirm. Status must say **In production**. Don't submit for verification. (Testing status is not an option: its permissions expire after 7 days.)
-4. **Data access → Add or remove scopes:** tick `.../auth/drive.readonly`, `.../auth/drive.file`, `openid` and `.../auth/userinfo.email` → **Update** → **Save**.
-5. **Clients → Create client** → type **Web application** → name `NomadLedger web`. Under **Authorized redirect URIs** add `https://YOUR-DOMAIN/api/drive/callback`, exactly as your address bar shows the app (with `www.` or without). If you also open the app at the `vercel.app` address, add that one too, e.g. `https://nomadledger.vercel.app/api/drive/callback`. → **Create** → copy the **Client ID** and **Client secret** (keep the dialog open).
+Know this: anyone who knows a friend's birthday and has the trip link can open that friend's page and documents. Dates of birth are usually printed on insurance and ETA PDFs, so anyone who can open the shared Acko policy can probably read the other covered people's birthdays in it.
 
-**In Vercel:**
-
-6. Project → **Settings → Environment Variables** → add, for **Production** only:
-   - `GOOGLE_OAUTH_CLIENT_ID` = the Client ID
-   - `GOOGLE_OAUTH_CLIENT_SECRET` = the Client secret
-   → **Save**. Then upload the new version as usual (it deploys with them).
-
-**On your phone:**
-
-7. Open the trip → **Plan → Docs**. A **Google Drive** card is at the top → **Connect Google Drive** → pick your Gmail.
-8. Google shows **"Google hasn't verified this app"** → **Advanced** → **Go to NomadLedger (unsafe)** → leave **both Drive boxes ticked** → **Continue**. You land back on Docs. This happens once.
-9. Drive now has `NomadLedger · <trip name>/` with `Everyone/` and one folder per person. The card's **Folders to share** list has a link per person: open each, **Share** → their Gmail → **Editor**. **Never share the top folder** (it would show everyone's folders).
-
-**How the folders work**
-
-| Put a file in… | It becomes a document that opens for… |
-| --- | --- |
-| `Everyone/` | everyone on the trip link |
-| `<Person>/` | only that person (from their own link), and you |
-| the top folder, named like an existing document (e.g. `Acko policy (PDF).pdf`) | whoever that document already opens for |
-| the top folder, any other name | only you |
-
-- Files you add in the app go to Drive the same way (one person → their folder; everyone → `Everyone/`; several people or just you → the top folder).
-- PDFs and photos up to 4 MB. Google Docs, Sheets and Slides arrive as PDFs. Anything else is listed under "not synced" with the reason.
-- Removing a file on one side never removes it on the other. Moving a file between folders later doesn't change who can open it: change that in the app.
-- Changed on both sides since the last sync: Drive's version wins and the app's is kept in Drive as "<name> (app copy)".
-- It syncs when you open Docs with signal (if the last sync was over 10 minutes ago), or when you tap **Sync now**.
-- **Reconnect Drive** appears if Google stops accepting the permission (you revoked it, or changed your Google password). Documents already synced keep working.
-- **Disconnect Drive** revokes the permission at Google. Synced documents stay in the app; reconnecting later doesn't duplicate anything.
-- After each sync the app also writes two files into `Backups/` (inside the top folder, so never shared): a **Google Sheet of the trip's expenses** (the same table as Insights → spreadsheet) and your **whole-account backup file**. Both are updated in place; Drive's version history keeps older copies (right-click → File information → Manage versions). To restore, download the backup file and use Settings → Restore.
-- **Folders to share** shows, once opened, whose folder you've already shared and how many files each has.
+If you ever change `SUPABASE_SECRET_KEY` in Vercel, every date has to be typed again (the card says which), and everyone signs in again.
 
 ## Updating the app later
 
@@ -198,4 +167,6 @@ Follow `docs/UPDATING.md`: run any new migration and the health check in Supabas
 | Sync paused, "can't reach the database" | The Supabase project is paused | Supabase dashboard → **Resume project**; changes on the phone go through by themselves |
 | A change says "Waiting" | It depends on something else that hasn't synced yet | Nothing; it retries on its own |
 | Shared link says "isn't active" | Trip not synced yet, or `SUPABASE_SECRET_KEY` missing | Open the app online once; check the Vercel variable |
+| A friend sees "hasn't added your date of birth" | Not typed yet, or typed before a secret key change | People → Friends' sign-in → type it (again) |
+| A friend is locked out | Too many wrong tries | People → Friends' sign-in → **Unlock** |
 | Domain still shows GoDaddy page | Parked A record still there | Delete it in GoDaddy DNS |

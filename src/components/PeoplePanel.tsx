@@ -7,6 +7,7 @@ import type { LocalMember, LocalTrip } from "@/lib/local/types";
 import { isValidUpiId } from "@/lib/upi";
 import { Avatar, Money, Sheet, toast, useSubmit } from "./ui";
 import { usePersonalKeys } from "@/lib/share/personal";
+import { GuestAccessCard } from "./GuestAccess";
 
 export function PeoplePanel({ trip, members, balances, pending }: {
   trip: LocalTrip; members: LocalMember[]; balances: Record<string, bigint>; pending: Set<string>;
@@ -62,15 +63,19 @@ export function PeoplePanel({ trip, members, balances, pending }: {
             {qr ? <img src={qr} alt="QR code for the trip link" width={160} height={160} className="mx-auto mb-3 rounded-lg bg-white p-2" /> : null}
             <div className="grid grid-cols-2 gap-2">
               <button className="btn btn-quiet" onClick={() => { void navigator.clipboard?.writeText(link); toast("Link copied"); }}><Copy size={16} /> Copy</button>
-              <a className="btn btn-primary" href={`https://wa.me/?text=${encodeURIComponent(`${trip.name}: see what you owe and pay here ${link}`)}`} target="_blank" rel="noreferrer">WhatsApp</a>
+              <a className="btn btn-primary" href={`https://wa.me/?text=${encodeURIComponent(`${trip.name}: the plan, where we're staying, documents and what you owe. Open it, tap your name and type your date of birth. ${link}`)}`} target="_blank" rel="noreferrer">WhatsApp</a>
             </div>
-            <button className="btn btn-ghost mt-2 w-full text-[14px]" onClick={() => { void revokeShare(trip.id); toast("Link turned off"); }}>Turn off link</button>
+            <button className="btn btn-ghost mt-2 w-full text-[14px]" onClick={() => {
+              if (!window.confirm("Turn off the trip link? Everyone's page stops opening and everyone is signed out. A new link (with new personal links) has to be sent to the whole group.")) return;
+              void revokeShare(trip.id); toast("Link turned off");
+            }}>Turn off link</button>
           </div>
         )}
+        {link && members.some((m) => !m.isOwner) ? <GuestAccessCard trip={trip} members={members} pending={pending} /> : null}
         {link && members.some((m) => !m.isOwner) ? (
-          <div className="card mt-3 p-4" aria-label="Personal links">
-            <p className="font-semibold">Send each person their own link</p>
-            <p className="mb-2 text-[13px] text-muted">It opens straight to their page: what they owe, the plan, their packing and documents only they can see. Their phone remembers them after the first tap.</p>
+          <details className="card mt-3 p-4" aria-label="Personal links">
+            <summary className="flex min-h-[32px] cursor-pointer items-center font-semibold">Personal links (optional)</summary>
+            <p className="mb-2 mt-1 text-[13px] text-muted">Opens straight to that person&apos;s page with no date of birth. Links you already sent keep working. Anyone holding a link can open that person&apos;s documents, so send it only to them.</p>
             {!keys ? <p className="mb-2 rounded-lg bg-sunken p-2 text-[13px]">Connect to the internet once to add each person&apos;s private key to their link. Without it, their own documents won&apos;t open.</p> : null}
             <ul className="divide-y divide-[var(--border)]">
               {members.filter((m) => !m.isOwner).map((m) => {
@@ -89,7 +94,7 @@ export function PeoplePanel({ trip, members, balances, pending }: {
                 );
               })}
             </ul>
-          </div>
+          </details>
         ) : null}
       </section>
 

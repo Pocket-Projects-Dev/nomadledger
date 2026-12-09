@@ -112,7 +112,7 @@ export function Login({ notice, variant = "page", defaultEmail = "" }: { notice?
       <div className="pass mb-8" aria-hidden>
         <div className="pass-main">
           <p className="pass-kicker">Trip money, sorted</p>
-          <p className="pass-amount">NomadLedger</p>
+          <p className="pass-amount" style={{ fontSize: 28 }}>NomadLedger</p>
         </div>
         <div className="pass-stub">
           <span className="pass-kicker">Works</span>

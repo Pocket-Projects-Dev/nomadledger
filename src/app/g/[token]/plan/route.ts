@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { planCheckId } from "@/lib/plan/ids";
+import { cookieName, viewerFor } from "@/lib/share/keys";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,9 @@ const reply = (status: number, body: Record<string, unknown>) =>
 
 /**
  * A friend ticks something off or adds a place, idea or thing to pack, from their page.
- * Everything is checked again inside the database (nl_guest_plan): the trip comes from the
- * share link, the person must be on the trip, and the item must belong to it.
+ * The person must have proved who they are (date of birth, or their own link's key). Everything is
+ * checked again inside the database (nl_guest_plan): the trip comes from the share link, the person
+ * must be on the trip, and the item must belong to it.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -56,6 +58,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
 
   const admin = getAdminSupabase();
   if (!admin) return reply(503, { ok: false, error: "Sharing isn't set up on this app yet." });
+  const str = (v: unknown) => (typeof v === "string" && v.length <= 40 ? v : null);
+  const viewer = await viewerFor(admin, token, { p: memberId, k: str(body.k), s: str(body.s) }, req.cookies.get(cookieName(token))?.value);
+  if (!viewer.verified) return reply(403, { ok: false, code: "signin", error: "Sign in again: tap your name at the top and type your date of birth." });
   const { data, error } = await admin.rpc("nl_guest_plan", { p_token: token, p_action: action });
   if (error) {
     const missing = error.code === "PGRST202" || error.code === "42883" || /could not find the function|does not exist/i.test(error.message);
