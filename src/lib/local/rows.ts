@@ -31,6 +31,7 @@ export function tripFromRow(r: Record<string, unknown>): LocalTrip {
     version: num(r.version),
     deleted: Boolean(r.deleted),
     updatedAt: str(r.updated_at),
+    ...(r.owner_id ? { ownerId: str(r.owner_id) } : {}),
   };
 }
 

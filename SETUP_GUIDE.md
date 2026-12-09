@@ -186,3 +186,14 @@ Follow `docs/UPDATING.md`: run any new migration and the health check in Supabas
 | A friend sees "hasn't added your date of birth" | Not typed yet, or typed before a secret key change | People → Friends' sign-in → type it (again) |
 | A friend is locked out | Too many wrong tries | People → Friends' sign-in → **Unlock** |
 | Domain still shows GoDaddy page | Parked A record still there | Delete it in GoDaddy DNS |
+
+
+## Organisers (optional, v15)
+
+Lets someone else run a trip with you from their own phone. Off until you run `database/migrations/015_organisers.sql` in Supabase → SQL Editor (then `database/health/health_check.sql`: expect version 15 and no FAIL). Nothing to add in Vercel: it uses `SUPABASE_SECRET_KEY`, which is already there.
+
+1. People → **Organisers** → pick the person → type their email → **Add organiser**.
+2. Tell them to open the app and sign in with that email; the code arrives by email. Sign-ups can stay off in Supabase.
+3. To take it back: **Remove** next to their name. Their phone drops the trip at its next sync.
+
+To switch organisers off later without code: remove every organiser. (Running 015 can't be undone by the app, but with no organisers nothing changes for anyone.)

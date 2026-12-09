@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { isRealOwner } from "./TripRole";
 import { Check, KeyRound } from "lucide-react";
 import type { LocalMember, LocalTrip } from "@/lib/local/types";
 import { dobLabel, parseDob, typeDob } from "@/lib/share/dob";
@@ -47,7 +48,7 @@ export function GuestAccessCard({ trip, members, pending }: { trip: LocalTrip; m
   const online = useOnline();
   const { state, setState, load } = useAccess(trip.id, online);
   const [open, setOpen] = useState(false);
-  const friends = members.filter((m) => !m.isOwner);
+  const friends = members.filter((m) => !isRealOwner(m));
   const people = state && "people" in state ? state.people : null;
   const added = people ? friends.filter((m) => people[m.id]?.set && !people[m.id]?.needsReset).length : 0;
   const signedIn = people ? friends.filter((m) => (people[m.id]?.signIns ?? 0) > 0).length : 0;

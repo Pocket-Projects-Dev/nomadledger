@@ -7,6 +7,8 @@ import type { LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTopup
 import { getBrowserSupabase } from "../supabase/client";
 import { afterApplied, backoffDelay, isTransientError } from "./outbox";
 import type { PullResponse, PushResponse } from "./schema";
+import { encodeCursors, seedTripCursors, type CursorMap } from "./cursors";
+import { organiserFromRow } from "../organisers";
 import { REQUIRED_MIGRATION_FILE, REQUIRED_SCHEMA_VERSION } from "./version";
 
 export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed_out";
@@ -36,6 +38,9 @@ class SyncEngine {
   private attempt = 0;
   private waitAttempt = 0;
   private checkedSchema = false;
+  /** null = not asked yet; false = the database has no migration 015 (pull the v14 way). */
+  private perTrip: boolean | null = null;
+  private perTripCheckedAt = 0;
   private cleanup: Array<() => void> = [];
 
   subscribe = (fn: () => void) => {
@@ -53,7 +58,8 @@ class SyncEngine {
     if (this.started || typeof window === "undefined") return;
     this.started = true;
     const last = await getMeta<string>("lastSyncedAt");
-    this.set({ lastSyncedAt: last ?? null, status: navigator.onLine ? "idle" : "offline" });
+    const lost = await getMeta<{ text: string; at: number }>("lostNotice");
+    this.set({ lastSyncedAt: last ?? null, status: navigator.onLine ? "idle" : "offline", ...(lost && Date.now() - lost.at < 86_400_000 ? { notice: lost.text } : {}) });
     await this.requeueTransientRejections();
 
     const on = (target: EventTarget, ev: string, fn: () => void) => {
@@ -144,11 +150,10 @@ class SyncEngine {
       this.checkedSchema = true;
       const body = (await res.json()) as { schemaVersion: number | null };
       const v = body.schemaVersion ?? 3;
-      this.set({
-        notice: v < REQUIRED_SCHEMA_VERSION
-          ? `Your database is on version ${v}; this app needs ${REQUIRED_SCHEMA_VERSION}. Run ${REQUIRED_MIGRATION_FILE} in the Supabase SQL Editor. Features from the newest update won't work until then.`
-          : null,
-      });
+      // Only ever adds a warning, so it can't wipe one the pull just set (e.g. "no longer an organiser").
+      if (v < REQUIRED_SCHEMA_VERSION) {
+        this.set({ notice: `Your database is on version ${v}; this app needs ${REQUIRED_SCHEMA_VERSION}. Run ${REQUIRED_MIGRATION_FILE} in the Supabase SQL Editor. Features from the newest update won't work until then.` });
+      }
     } catch {
       /* try again next start */
     }
@@ -233,19 +238,33 @@ class SyncEngine {
     else await db.settlements.update(id, { version });
   }
 
+  /**
+   * Downloads changes. v15: one cursor per trip (see cursors.ts) when the database has migration 015;
+   * otherwise the single v14 cursor, exactly as before. Rows are applied idempotently.
+   */
   private async pull() {
     const db = getDb();
     let cursor = (await getMeta<number>("cursor")) ?? 0;
+    let tripCursors = await getMeta<CursorMap>("tripCursors");
+    // Ask in per-trip form once per start and every 10 minutes on a schema-14 database.
+    const tryTrips = this.perTrip !== false || Date.now() - this.perTripCheckedAt > 10 * 60_000;
+    if (tryTrips && !tripCursors) {
+      const ids = (await db.trips.toCollection().primaryKeys()) as string[];
+      tripCursors = seedTripCursors(ids, cursor);
+    }
     for (let page = 0; page < 100; page++) {
-      const res = await fetch(`/api/sync/pull?since=${cursor}`, { cache: "no-store", credentials: "same-origin" });
+      const q = tryTrips && tripCursors ? `&c=${encodeURIComponent(encodeCursors(tripCursors))}` : "";
+      const res = await fetch(`/api/sync/pull?since=${cursor}${q}`, { cache: "no-store", credentials: "same-origin" });
       if (res.status === 401) throw new AuthError();
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         throw new HaltError(err.error ?? `Server error ${res.status}`);
       }
       const body = (await res.json()) as PullResponse;
+      const perTrip = !!body.tripCursors;
+      if (tryTrips) { this.perTrip = perTrip; this.perTripCheckedAt = Date.now(); }
 
-      await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.planItems, db.planChecks, db.history, db.outbox, db.meta], async () => {
+      await db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.planItems, db.planChecks, db.history, db.outbox, db.conflicts, db.meta], async () => {
         // Never overwrite something this device hasn't finished sending.
         const pending = new Set((await db.outbox.toCollection().primaryKeys()) as string[]);
         const keep = (entity: string, row: Record<string, unknown>) => !pending.has(`${entity}:${String(row.id)}`);
@@ -259,11 +278,49 @@ class SyncEngine {
         await db.planItems.bulkPut((body.planItems ?? []).filter((r) => keep("planitem", r)).map((r) => localFromRow("planitem", r) as LocalPlanItem));
         await db.planChecks.bulkPut((body.planChecks ?? []).filter((r) => keep("plancheck", r)).map((r) => localFromRow("plancheck", r) as LocalPlanCheck));
         await db.history.bulkPut(body.history.map(historyFromRow));
-        await db.meta.put({ key: "cursor", value: body.cursor });
+        if (perTrip) {
+          await db.meta.put({ key: "tripCursors", value: body.tripCursors });
+          await db.meta.put({ key: "organisers", value: (body.organisers ?? []).map(organiserFromRow) });
+          await db.meta.put({ key: "f8", value: true });
+          await this.dropLostTrips(body.visible ?? []);
+        } else {
+          await db.meta.put({ key: "cursor", value: body.cursor });
+          if (tryTrips) await db.meta.put({ key: "f8", value: false });
+        }
       });
-      cursor = body.cursor;
+      if (perTrip) tripCursors = body.tripCursors; else cursor = body.cursor;
       if (!body.more) break;
     }
+  }
+
+  /**
+   * Trips someone else owns that this account can no longer see (the owner removed them as an
+   * organiser, or deleted the trip for good) leave this phone, with anything still unsent for them.
+   * Trips this account owns, or made here and not yet synced, are never touched.
+   */
+  private async dropLostTrips(visible: string[]) {
+    const db = getDb();
+    const session = await getMeta<{ userId: string }>("session");
+    if (!session?.userId) return;
+    const seen = new Set(visible);
+    const lost = (await db.trips.toArray()).filter((t) => t.ownerId && t.ownerId !== session.userId && !seen.has(t.id));
+    if (lost.length === 0) return;
+    let unsent = 0;
+    for (const t of lost) {
+      const ids = (await db.outbox.where("tripId").equals(t.id).primaryKeys()) as string[];
+      unsent += ids.length;
+      await db.outbox.bulkDelete(ids);
+      await db.conflicts.where("tripId").equals(t.id).delete();
+      for (const table of [db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.planItems, db.planChecks, db.history] as const) {
+        await (table as unknown as { where(i: string): { equals(v: string): { delete(): Promise<number> } } }).where("tripId").equals(t.id).delete();
+      }
+      await db.trips.delete(t.id);
+    }
+    const names = lost.map((t) => t.name).join(", ");
+    const notice = `You're no longer an organiser of ${names}, so it's gone from this phone.${unsent > 0 ? ` ${unsent} change(s) not yet sent for it were discarded.` : ""}`;
+    // Kept for a day so it's still there after the app is reopened.
+    await db.meta.put({ key: "lostNotice", value: { text: notice, at: Date.now() } });
+    this.set({ notice });
   }
 }
 

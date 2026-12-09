@@ -13,6 +13,8 @@ tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when to_regclass('public.trip_organisers') is not null and to_regprocedure('public.nl_pull(jsonb,integer)') is not null
+         and to_regprocedure('public.nl_organiser_add(uuid,uuid,uuid,uuid)') is not null then 15
     when to_regclass('public.expense_requests') is not null and to_regclass('public.idea_votes') is not null and to_regclass('public.translations') is not null
          and to_regprocedure('public.nl_expense_request_decide(uuid,uuid,uuid,text,uuid)') is not null then 14
     when to_regclass('public.guest_access') is not null and to_regprocedure('public.nl_guest_signin(uuid,uuid,text,text,text)') is not null then 13
@@ -33,8 +35,9 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 14 then 'PASS' else 'FAIL' end as status,
-         case when v = 14 then 'Database is on version 14 (001–014 all run)'
+         case when v in (14, 15) then 'PASS' else 'FAIL' end as status,
+         case when v = 15 then 'Database is on version 15 (001–015 all run; organisers on)'
+              when v = 14 then 'Database is on version 14 (001–014 all run). 015_organisers.sql is optional: it turns on organisers'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
@@ -48,8 +51,8 @@ c_rls as (
 ),
 c_policies as (
   select 'Security: owner-only access rules',
-         case when count(*) >= 32 and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
-         format('%s rules found (32 expected); %s open to signed-out visitors', count(*),
+         case when count(*) >= (case when (select v from schema_version) >= 15 then 34 else 32 end) and count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)) = 0 then 'PASS' else 'FAIL' end,
+         format('%s rules found (%s expected); %s open to signed-out visitors', count(*), case when (select v from schema_version) >= 15 then 34 else 32 end,
                 count(*) filter (where 'anon' = any(roles) or 'public' = any(roles)))
   from pg_policies where schemaname = 'public' and tablename in (select name from tbl)
 ),
@@ -323,6 +326,37 @@ c_v14 as (
                           (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.idea_votes where voted', false, true, '')))[1]::text,
                           (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.translations', false, true, '')))[1]::text) end
 ),
+c_v15 as (
+  select 'Security: organisers (015)',
+         case when (select v from schema_version) < 15 then 'INFO'
+              when not (select relrowsecurity from pg_class where oid = to_regclass('public.trip_organisers')) then 'FAIL'
+              when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'trip_organisers') <> 1
+                or exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'trip_organisers' and cmd <> 'SELECT') then 'FAIL'
+              when has_table_privilege('anon', 'public.trip_organisers', 'SELECT')
+                or has_table_privilege('authenticated', 'public.trip_organisers', 'INSERT') or has_table_privilege('authenticated', 'public.trip_organisers', 'UPDATE')
+                or has_table_privilege('authenticated', 'public.trip_organisers', 'DELETE') then 'FAIL'
+              when exists (select 1 from (values ('public.nl_organiser_add(uuid,uuid,uuid,uuid)'), ('public.nl_organiser_remove(uuid,uuid,uuid)'), ('public.nl_organisers_list(uuid,uuid)'), ('public.nl_user_id_by_email(text)')) f(sig),
+                                (values ('anon'), ('authenticated')) r(role) where has_function_privilege(r.role, f.sig, 'execute')) then 'FAIL'
+              when has_function_privilege('anon', 'public.nl_pull(jsonb,integer)', 'execute') or (select prosecdef from pg_proc where oid = to_regprocedure('public.nl_pull(jsonb,integer)')) then 'FAIL'
+              when (select prosrc from pg_proc where oid = to_regprocedure('public.nl_owns_trip(uuid)')) not like '%trip_organisers%' then 'FAIL'
+              when (select count(*) from pg_trigger where not tgisinternal and tgname in ('trips_guard', 'members_guard', 'claims_lock')) <> 3 then 'FAIL'
+              else 'PASS' end,
+         case when (select v from schema_version) < 15 then 'Off: 015_organisers.sql not run (optional). The app works without it'
+              when not (select relrowsecurity from pg_class where oid = to_regclass('public.trip_organisers')) then 'Row level security is OFF on trip_organisers; re-run 015 now'
+              when (select count(*) from pg_policies where schemaname = 'public' and tablename = 'trip_organisers') <> 1
+                or exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'trip_organisers' and cmd <> 'SELECT') then 'trip_organisers must have exactly one read rule; re-run 015'
+              when has_table_privilege('anon', 'public.trip_organisers', 'SELECT')
+                or has_table_privilege('authenticated', 'public.trip_organisers', 'INSERT') or has_table_privilege('authenticated', 'public.trip_organisers', 'UPDATE')
+                or has_table_privilege('authenticated', 'public.trip_organisers', 'DELETE') then 'Someone other than the server can change organisers; re-run 015 now'
+              when exists (select 1 from (values ('public.nl_organiser_add(uuid,uuid,uuid,uuid)'), ('public.nl_organiser_remove(uuid,uuid,uuid)'), ('public.nl_organisers_list(uuid,uuid)'), ('public.nl_user_id_by_email(text)')) f(sig),
+                                (values ('anon'), ('authenticated')) r(role) where has_function_privilege(r.role, f.sig, 'execute')) then 'An organiser function can be called directly; re-run 015 now'
+              when has_function_privilege('anon', 'public.nl_pull(jsonb,integer)', 'execute') or (select prosecdef from pg_proc where oid = to_regprocedure('public.nl_pull(jsonb,integer)')) then 'nl_pull must run as the signed-in user and not for signed-out visitors; re-run 015'
+              when (select prosrc from pg_proc where oid = to_regprocedure('public.nl_owns_trip(uuid)')) not like '%trip_organisers%' then 'nl_owns_trip doesn''t include organisers (an older migration was re-run after 015?). Re-run 015'
+              when (select count(*) from pg_trigger where not tgisinternal and tgname in ('trips_guard', 'members_guard', 'claims_lock')) <> 3 then 'A 015 guard trigger is missing; re-run 015'
+              else format('Server-managed, owner-only changes guarded. %s organiser(s) on %s trip(s)',
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.trip_organisers', false, true, '')))[1]::text,
+                          (xpath('/row/n/text()', query_to_xml('select count(distinct trip_id) as n from public.trip_organisers', false, true, '')))[1]::text) end
+),
 c_stamp as (
   select 'Live refresh: change stamp locked to the server',
          case when to_regprocedure('public.nl_trip_stamp(uuid)') is null then 'INFO'
@@ -406,7 +440,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_guest union all select * from c_v14 union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_guest union all select * from c_v14 union all select * from c_v15 union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail

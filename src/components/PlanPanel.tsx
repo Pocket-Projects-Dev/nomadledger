@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isRealOwner } from "./TripRole";
 import { Search as SearchIcon, BedDouble, CloudDownload, ExternalLink, FileText, FilePlus2, Lightbulb, MapPin, Paperclip, Pencil, Plus, Route, Upload, Users, X } from "lucide-react";
 import { importPlan, restorePlanItems, savePlanItem, setPlanCheck, setPlanItemDeleted, setPlanItemDone, todayLocal } from "@/lib/local/repo";
 import { matchPeople, mergePlanItems, parsePlanFile, planItemsFromFile, type PlanFile } from "@/lib/plan/import";
@@ -635,15 +636,17 @@ function PackSheet({ item, onClose, trip, members, checks }: { item: LocalPlanIt
 function ImportSheet({ plan, onClose, trip, members, items }: { plan: PlanFile | null; onClose: () => void; trip: LocalTrip; members: LocalMember[]; items: LocalPlanItem[] }) {
   const [addPeople, setAddPeople] = useState(true);
   const [busy, submit] = useSubmit();
+  // The file's "you" is the trip's owner (repo.importPlan matches it the same way).
+  const realMembers = useMemo(() => members.map((m) => ({ ...m, isOwner: isRealOwner(m) })), [members]);
   const preview = useMemo(() => {
     if (!plan) return null;
-    const { byName } = matchPeople(plan, members);
+    const { byName } = matchPeople(plan, realMembers);
     let n = 0;
     const fileItems = planItemsFromFile(plan, () => `new-${n++}`, (name) => byName.get(name.trim().toLowerCase()));
     return mergePlanItems(fileItems, items);
-  }, [plan, members, items]);
+  }, [plan, realMembers, items]);
   if (!plan || !preview) return null;
-  const { missing } = matchPeople(plan, members);
+  const { missing } = matchPeople(plan, realMembers);
   const places = plan.itinerary.reduce((n, b) => n + b.areas.reduce((m, a) => m + a.places.length, 0), 0);
   const pins = plan.itinerary.filter((b) => b.stay?.pin).length;
   const updating = items.some((i) => !i.deleted);

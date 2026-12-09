@@ -29,6 +29,8 @@ import { FriendRequestsBanner } from "./FriendRequests";
 import { daySummaries } from "@/lib/checkin";
 import { recap } from "@/lib/recap";
 import { Sparkles } from "lucide-react";
+import { asViewer, meOf, ownsTrip } from "@/lib/organisers";
+import { TripRoleContext, useAccount, useTripRole, type TripRole } from "./TripRole";
 
 type Tab = "expenses" | "plan" | "balances" | "insights" | "people";
 
@@ -38,7 +40,8 @@ const isTyping = (t: EventTarget | null) => {
 };
 
 export function TripView({ tripId }: { tripId: string }) {
-  const data = useLiveQuery(async () => {
+  const account = useAccount();
+  const raw = useLiveQuery(async () => {
     const db = getDb();
     const [trip, members, expenses, settlements, pendingKeys, claims, wallets, topups, planItems, planChecks] = await Promise.all([
       db.trips.get(tripId),
@@ -54,6 +57,14 @@ export function TripView({ tripId }: { tripId: string }) {
     ]);
     return { trip, members, expenses, settlements, claims, wallets, topups, planItems, planChecks, pending: new Set(pendingKeys as string[]) };
   }, [tripId]);
+
+  // v15: "you" is the signed-in person's member (the owner's, or the organiser's). Everything below
+  // sees members through asViewer, so every "You" label and "paid by me" default follows.
+  const role = useMemo<TripRole>(() => {
+    const meId = raw?.trip ? meOf(raw.trip, raw.members, account.userId, account.organisers) : null;
+    return { userId: account.userId, isTripOwner: ownsTrip(raw?.trip, account.userId), meId, f8: account.f8, organisers: account.organisers.filter((o) => o.tripId === tripId) };
+  }, [raw, account, tripId]);
+  const data = useMemo(() => (raw ? { ...raw, members: asViewer(raw.members, role.meId) } : raw), [raw, role.meId]);
 
   const online = useOnline();
   const [tab, setTab] = useState<Tab>(() => (typeof window !== "undefined" && /^#\/?trip\/[^/]+\/(plan|docs)/.test(window.location.hash) ? "plan" : "expenses"));
@@ -106,7 +117,7 @@ export function TripView({ tripId }: { tripId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [editing, editTrip]);
 
-  if (!data) return null;
+  if (!data || !account.ready) return null;
   if (!data.trip || data.trip.deleted) {
     return <Empty title="Trip not found" body="It may have been deleted on another device." action={<button className="btn btn-quiet" onClick={() => navigate("/")}>Back to trips</button>} />;
   }
@@ -144,6 +155,7 @@ export function TripView({ tripId }: { tripId: string }) {
   });
 
   return (
+    <TripRoleContext.Provider value={role}>
     <main className="px-4">
       <div className="mb-3 flex items-center gap-2">
         <button className="grid size-9 place-items-center rounded-full border border-line bg-card" onClick={() => navigate("/")} aria-label="Back to trips">
@@ -331,6 +343,7 @@ export function TripView({ tripId }: { tripId: string }) {
       {tripRecap ? <RecapSheet open={sheet === "recap"} onClose={() => setSheet(null)} recap={tripRecap} tripName={`${trip.emoji} ${trip.name}`.trim()} currency={trip.baseCurrency} /> : null}
       <SummarySheet open={sheet === "wrapped"} onClose={() => setSheet(null)} trip={trip} members={data.members} expenses={data.expenses} summary={s} />
     </main>
+    </TripRoleContext.Provider>
   );
 }
 
@@ -457,6 +470,7 @@ function EditTripSheet({ open, onClose, trip, hasExpenses }: { open: boolean; on
   const [currency, setCurrency] = useState(trip.baseCurrency);
   const [budget, setBudget] = useState("");
   const [busy, submit] = useSubmit();
+  const { isTripOwner } = useTripRole();
 
   // Fill the form only when the sheet opens, so a background sync can't wipe what you're typing.
   useEffect(() => {
@@ -502,7 +516,9 @@ function EditTripSheet({ open, onClose, trip, hasExpenses }: { open: boolean; on
         {COMMON_CURRENCIES.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
       </select>
       {hasExpenses ? <p className="mt-1 text-[13px] text-muted">Fixed once expenses exist, so balances never change underneath you.</p> : null}
-      <button className="btn btn-danger mt-6 w-full" onClick={() => void remove()}>Delete trip</button>
+      {isTripOwner ? <button className="btn btn-danger mt-6 w-full" onClick={() => void remove()}>Delete trip</button> : (
+        <p className="mt-6 text-[13px] text-muted">Only the trip&apos;s owner can delete it.</p>
+      )}
     </Sheet>
   );
 }

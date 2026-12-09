@@ -20,6 +20,7 @@ Tick each one here (edit this file on GitHub) after you run it in production.
 | 012_drive_sync.sql | Google Drive sync: server-only tables for the encrypted Drive permission and the file map (no access rules, no grants to signed-in or signed-out users) (unused since v13; leave it) | [ ] |
 | 013_guest_sign_in.sql | Friends' sign-in by date of birth: a server-only table of keyed fingerprints (never dates), wrong-try limits, sign-out everywhere | [ ] |
 | 014_friends_v14.sql | Friends' expense requests (owner approves), 👍 votes on ideas, saved Sinhala/Tamil address translations. All server-only (no access rules, no grants); the friends' live-refresh stamp now includes requests and votes | [ ] |
+| 015_organisers.sql | **Optional** (v15 runs without it; not running it is the off switch). Organisers: trip_organisers (owner and organisers read; server writes only), nl_owns_trip includes organisers, trips read/update rules for organisers, guards so only the owner deletes the trip, changes its link or owner, or adds an owner member; nl_can_manage / nl_owner_vote for organisers; server-only nl_organiser_add / _remove / nl_organisers_list / nl_user_id_by_email; nl_pull (per-trip cursors, one snapshot); claims take the owner lock. Schema 15 | [ ] |
 
 Rules for future changes: never edit a file that has already been run. Add a new numbered file (004_..., 005_...) instead.
 

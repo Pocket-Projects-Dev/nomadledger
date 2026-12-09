@@ -12,6 +12,7 @@ export const reply = (status: number, body: Record<string, unknown>) =>
 export const missingFn = (e: { code?: string; message: string }) =>
   e.code === "PGRST202" || e.code === "42883" || e.code === "42P01" || e.code === "PGRST205" || /could not find the function|does not exist|schema cache/i.test(e.message);
 export const NEED_014 = "Run database/migrations/014_friends_v14.sql in Supabase first.";
+export const NEED_015 = "Organisers need database/migrations/015_organisers.sql. Run it in Supabase first.";
 
 /**
  * The signed-in owner and the server's client. Database functions check the trip is theirs

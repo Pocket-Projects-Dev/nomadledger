@@ -1,5 +1,27 @@
 # Changelog
 
+## v15 · 9 Dec 2026 · Organisers (F8): someone else runs the trip with you
+
+**Run first:** nothing is required. v15 runs exactly like v14.2 on a version-14 database.
+**To turn organisers on (optional):** in Supabase → SQL Editor run `database/migrations/015_organisers.sql`, then `database/health/health_check.sql` (expect "version 15", "34 rules" and no FAIL). Not running it is the off switch.
+**Files to delete by hand:** none. **Vercel:** nothing new (organisers use the existing `SUPABASE_SECRET_KEY`). **Packages:** none; package-lock.json unchanged.
+
+### Organisers (with 015)
+- People → **Organisers** (only you see it): pick a person, type their email, **Add organiser**. They sign in to the app on their own phone with that email and a code. Sign-ups can stay off: the server makes their account.
+- An organiser gets the full app for that trip, offline too: expenses, payments, cards, the plan, ticks, confirming "I've paid", reviewing friends' expenses. Their votes are their own. "You" everywhere means them (their balance on the trip card, "paid by me", "Harish (you)").
+- Their trip list marks it "You're an organiser"; People says "Organised by Kaarthik and you".
+- Owner only, in the app and enforced by the database: deleting the trip, turning the link on or off, dates of birth (set, unlock, sign out everywhere), adding and removing organisers.
+- **Remove** takes access away at once. At the organiser's next sync the trip leaves their phone, with anything they hadn't synced (the sync panel tells them why).
+- Someone who is an organiser can't be removed from the trip until they're removed as organiser.
+
+### Sync (with 015)
+- Phones now keep one download cursor per trip, and the server reads everything at a single moment (`nl_pull`). This fixes a late change being skipped on a phone that sees two owners' trips, gives a new organiser the trip's whole history, and closes an older, rare gap where an expense and its history row could be seen apart.
+- Friends' "I've paid" claims now wait for the owner's sync lock like every other write.
+- Without 015 the pull is the v14 one, unchanged.
+
+### Fixes
+- Settings → Save keeps "you" up to date only in trips you own (on an organiser's phone it would otherwise have renamed the owner).
+
 ## v14.2 · 9 Dec 2026 · Google's own words on a refused key
 
 **Run first:** nothing. **Files to delete by hand:** none. **Vercel:** nothing new.

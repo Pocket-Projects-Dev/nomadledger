@@ -10,10 +10,13 @@ import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { parseAmount } from "@/lib/money/money";
 import { Empty, Money, Sheet, haptic, useSubmit } from "./ui";
 import { navigate } from "./nav";
+import { asViewer, meOf, ownsTrip } from "@/lib/organisers";
+import { useAccount } from "./TripRole";
 
 const EMOJIS = ["🧳", "🏖️", "🏔️", "🏙️", "🚆", "✈️", "🏕️", "🍜", "🎉", "🛕"];
 
 export function TripsList() {
+  const account = useAccount();
   const data = useLiveQuery(async () => {
     const db = getDb();
     const [trips, members, expenses, settlements, claims, wallets, topups] = await Promise.all([
@@ -28,9 +31,11 @@ export function TripsList() {
     if (!data) return [];
     return data.trips
       .map((t) => {
+        // "You owe / you're owed" for the signed-in person: the owner, or the organiser's own member.
+        const tripMembers = data.members.filter((m) => m.tripId === t.id);
         const s = summarise(
           t,
-          data.members.filter((m) => m.tripId === t.id && !m.deleted),
+          asViewer(tripMembers, meOf(t, tripMembers, account.userId, account.organisers)).filter((m) => !m.deleted),
           data.expenses.filter((e) => e.tripId === t.id),
           data.settlements.filter((x) => x.tripId === t.id),
           topupTransfers(data.topups.filter((x) => x.tripId === t.id), data.wallets.filter((x) => x.tripId === t.id)),
@@ -41,9 +46,9 @@ export function TripsList() {
         return { trip: t, s, activity, toConfirm: data.claims.filter((c) => c.tripId === t.id).length };
       })
       .sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0));
-  }, [data]);
+  }, [data, account]);
 
-  if (!data) return null;
+  if (!data || !account.ready) return null;
 
   return (
     <main className="px-4">
@@ -65,6 +70,7 @@ export function TripsList() {
                   <span className="block text-[13px] text-muted">
                     <Money minor={s.totalSpent} currency={trip.baseCurrency} /> spent{trip.startDate ? ` · ${shortRange(trip.startDate, trip.endDate)}` : ""}
                   </span>
+                  {!ownsTrip(trip, account.userId) ? <span className="mt-1 block text-[12px] font-semibold text-brand">You&apos;re an organiser</span> : null}
                   {toConfirm > 0 ? <span className="mt-1 block text-[13px] font-semibold text-owe">{toConfirm} {toConfirm === 1 ? "payment" : "payments"} to confirm</span> : null}
                 </span>
                 <span className="text-right text-[13px]">

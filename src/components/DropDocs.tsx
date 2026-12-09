@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { isRealOwner, useTripRole } from "./TripRole";
 import { v7 as uuidv7 } from "uuid";
 import { FileText, Upload } from "lucide-react";
 import { savePlanItem } from "@/lib/local/repo";
@@ -39,16 +40,18 @@ export function DropDocsSheet({ open, onClose, trip, members, items }: {
   const [done, setDone] = useState<string | null>(null);
   const people = useMemo(() => members.filter((m) => !m.deleted), [members]);
   const stays = items.filter((i) => i.kind === "stay" && !i.deleted);
-  const owner = people.find((m) => m.isOwner);
+  const owner = people.find((m) => isRealOwner(m));
+  // Dates of birth are the trip owner's to set (the server refuses anyone else).
+  const canDob = useTripRole().isTripOwner;
 
   // Who already has a sign-in date: theirs is only replaced if you tick it (a misread date would lock them out).
   const [hasDob, setHasDob] = useState<Set<string>>(new Set());
   useEffect(() => {
-    if (!open) return;
+    if (!open || !canDob) return;
     void fetch(`/api/share/access?trip=${trip.id}`, { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j: { people?: Record<string, { set?: boolean }> } | null) => {
       if (j?.people) setHasDob(new Set(Object.entries(j.people).filter(([, v]) => v.set).map(([k]) => k)));
     }).catch(() => undefined);
-  }, [open, trip.id]);
+  }, [open, trip.id, canDob]);
 
   function reset() { setPicked([]); setRows([]); setProblems([]); setDone(null); }
 
@@ -75,7 +78,7 @@ export function DropDocsSheet({ open, onClose, trip, members, items }: {
         const idx = out.length;
         out.push({ file: new File([prep.blob], prep.name, { type: prep.type }), bytes: await prep.blob.arrayBuffer(), isPdf, pageCount: j.totalPages ?? null });
         if ((j.totalPages ?? 0) > (j.readPages ?? 0)) errs.push(`${f.name}: only the first ${j.readPages} of ${j.totalPages} pages were read.`);
-        j.groups.forEach((g, n) => found.push({ ...g, key: `${idx}-${n}`, fileIdx: idx, setDob: g.type === "eta" && !!g.dob && !!g.memberId && g.memberId !== owner?.id && !hasDob.has(g.memberId) }));
+        j.groups.forEach((g, n) => found.push({ ...g, key: `${idx}-${n}`, fileIdx: idx, setDob: canDob && g.type === "eta" && !!g.dob && !!g.memberId && g.memberId !== owner?.id && !hasDob.has(g.memberId) }));
       } catch {
         errs.push(`${f.name}: no signal. Try again.`);
       }
@@ -124,7 +127,7 @@ export function DropDocsSheet({ open, onClose, trip, members, items }: {
         if (target.mode === "create") madeNow.set(mk, itemId);
         if (existing?.filePath && existing.filePath !== info.filePath) void forgetPlanFile(existing.filePath);
         filed++;
-        if (r.setDob && r.dob && r.memberId && r.memberId !== owner?.id) {
+        if (canDob && r.setDob && r.dob && r.memberId && r.memberId !== owner?.id) {
           const res = await fetch("/api/share/access", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trip: trip.id, member: r.memberId, action: "set", dob: r.dob }) });
           if (!res.ok) fails.push(`Sign-in date for ${people.find((x) => x.id === r.memberId)?.displayName}: ${((await res.json().catch(() => ({}))) as { error?: string }).error ?? "not set"}`);
         }
@@ -169,7 +172,7 @@ export function DropDocsSheet({ open, onClose, trip, members, items }: {
                 <p className="self-center text-[13px] text-muted">{r.memberIds.length} insured found</p>
               ) : <span />}
             </div>
-            {r.type === "eta" && r.dob && r.memberId && r.memberId !== owner?.id ? (
+            {canDob && r.type === "eta" && r.dob && r.memberId && r.memberId !== owner?.id ? (
               <label className="mt-2 flex items-center gap-2 text-[14px]">
                 <input type="checkbox" checked={r.setDob} onChange={(e) => update(r.key, { setDob: e.target.checked })} className="size-5" />
                 {hasDob.has(r.memberId) ? <>Replace {who(r.memberId)?.split(/\s+/)[0]}&apos;s sign-in date with this one</> : <>Also set as {who(r.memberId)?.split(/\s+/)[0]}&apos;s sign-in date</>}

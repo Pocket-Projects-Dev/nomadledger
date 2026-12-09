@@ -36,6 +36,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | `src/lib/local` | The on-device database and every write the app makes |
 | `src/app/api/sync` | The server end of sync |
 | `src/lib/scan`, `src/lib/docs`, `src/lib/google` | v14: receipt reader, document classifier (pure, tested) and the Google Vision/Translate calls (server only) |
+| `src/lib/organisers.ts`, `src/lib/sync/cursors.ts`, `src/components/Organisers.tsx` | v15: organisers ("me" on a trip) and per-trip sync cursors; needs the optional migration 015 |
 | `src/lib/share` | Friends' sign-in (date of birth, sign-in keys, personal links) and share messages |
 | `src/app/g/[token]` | The page friends see: balances, pay by UPI, and the trip plan |
 | `src/components` | Screens |

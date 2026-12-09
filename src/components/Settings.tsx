@@ -10,6 +10,7 @@ import { syncEngine } from "@/lib/sync/engine";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 import { isValidUpiId } from "@/lib/upi";
 import { Sheet, toast, useSubmit } from "./ui";
+import { ownsTrip } from "@/lib/organisers";
 
 export function SettingsSheet({ open, onClose, email, onSignedOut }: { open: boolean; onClose: () => void; email: string; onSignedOut: () => void }) {
   const [name, setName] = useState("");
@@ -32,8 +33,11 @@ export function SettingsSheet({ open, onClose, email, onSignedOut }: { open: boo
   async function save() {
     const profile = { displayName: name.trim() || email.split("@")[0], upiId: upi.trim() || null, homeCurrency: home };
     await saveProfile(profile);
-    // Keep "you" up to date in every trip.
-    const owners = await getDb().members.filter((m) => m.isOwner && !m.deleted).toArray();
+    // Keep "you" up to date in every trip you own. (An organiser's phone also holds the owner's
+    // person for trips they help run; that one is the owner's, not yours.)
+    const session = await getMeta<{ userId: string }>("session");
+    const mine = new Set((await getDb().trips.toArray()).filter((t) => ownsTrip(t, session?.userId)).map((t) => t.id));
+    const owners = await getDb().members.filter((m) => m.isOwner && !m.deleted && mine.has(m.tripId)).toArray();
     for (const m of owners) {
       if (m.displayName !== profile.displayName || m.upiId !== profile.upiId) {
         await saveMember({ id: m.id, tripId: m.tripId, displayName: profile.displayName, upiId: profile.upiId });

@@ -181,4 +181,16 @@ export type PullResponse = {
   history: Record<string, unknown>[];
   cursor: number;
   more: boolean;
+  /**
+   * v15 with migration 015: one cursor per trip (the pull was asked with ?c=). When absent, the
+   * server is on schema 14 and `cursor` is the single cursor, exactly as before.
+   */
+  tripCursors?: Record<string, number>;
+  /** Every trip this account can see right now (owner or organiser). */
+  visible?: string[];
+  /** Organiser rows for those trips. */
+  organisers?: OrganiserRow[];
 };
+
+/** One person who runs a trip with its owner (migration 015). */
+export type OrganiserRow = { trip_id: string; member_id: string; user_id: string; added_at: string };

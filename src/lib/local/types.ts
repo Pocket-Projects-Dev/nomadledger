@@ -16,6 +16,8 @@ export type LocalTrip = {
   version: number; // last version the server confirmed (0 = never synced)
   deleted: boolean;
   updatedAt: string;
+  /** The account that owns the trip, as the server said. Absent on trips made here and not yet pulled back. */
+  ownerId?: string;
 };
 
 export type LocalMember = {
