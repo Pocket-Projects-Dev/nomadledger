@@ -1,5 +1,13 @@
 # Changelog
 
+## v14.1 · 9 Dec 2026 · Google errors say exactly what to fix
+
+**Run first:** nothing (no SQL). **Files to delete by hand:** none. **Vercel:** nothing new.
+
+- When Google refuses a scan or Drop documents, the message now names the API and Google's reason code and says what to change, e.g. "Cloud Vision API isn't enabled in the key's Google Cloud project… (Google said 403 SERVICE_DISABLED)" or "The key isn't allowed to use Cloud Vision API. Add it under the key's API restrictions." Before, every refusal said the same thing.
+- The same line (API, status, reason code; never Google's message or anything from the image) goes to Vercel → Logs as `[google] …`.
+- A photo Google can't read now says so, instead of "Couldn't read any text".
+
 ## v14 · 9 Dec 2026 · Friends add expenses, scan receipts, drop documents, driver card, votes, check-in, recap
 
 **Run first, in Supabase → SQL Editor:** `database/migrations/014_friends_v14.sql`, then `database/health/health_check.sql` (expect "version 14" and no FAIL).

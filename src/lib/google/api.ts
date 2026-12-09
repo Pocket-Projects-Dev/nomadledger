@@ -24,6 +24,27 @@ export class GoogleError extends Error {
   constructor(message: string, readonly status: number, readonly kind: "nokey" | "quota" | "refused" | "down") { super(message); }
 }
 
+/** What to do for each of Google's reason codes. {api} is the API that refused. */
+const HINTS: Record<string, string> = {
+  SERVICE_DISABLED: "{api} isn't enabled in the key's Google Cloud project. Enable it, wait 5 minutes, try again.",
+  API_KEY_SERVICE_BLOCKED: "The key isn't allowed to use {api}. Add it under the key's API restrictions.",
+  API_KEY_HTTP_REFERRER_BLOCKED: "The key is limited to websites. Set its Application restrictions to None.",
+  API_KEY_IP_ADDRESS_BLOCKED: "The key is limited to IP addresses. Set its Application restrictions to None.",
+  API_KEY_ANDROID_APP_BLOCKED: "The key is limited to an app. Set its Application restrictions to None.",
+  API_KEY_IOS_APP_BLOCKED: "The key is limited to an app. Set its Application restrictions to None.",
+  API_KEY_INVALID: "The key in Vercel isn't valid. Copy it again into GOOGLE_CLOUD_API_KEY and redeploy.",
+  BILLING_DISABLED: "Billing is off for the key's Google Cloud project.",
+  ACCESS_TOKEN_SCOPE_INSUFFICIENT: "The key isn't allowed to use {api}.",
+};
+
+/** "SERVICE_DISABLED", or Google's status ("PERMISSION_DENIED", "INVALID_ARGUMENT") when there's no finer reason. */
+export function reasonOf(json: Record<string, unknown>): string {
+  const err = (json.error ?? {}) as { status?: unknown; details?: Array<{ reason?: unknown }> };
+  const detail = Array.isArray(err.details) ? err.details.map((d) => d?.reason).find((r): r is string => typeof r === "string") : undefined;
+  const r = detail ?? (typeof err.status === "string" ? err.status : "");
+  return /^[A-Z_]{3,60}$/.test(r) ? r : "";
+}
+
 async function call(base: string, path: string, body: unknown, timeoutMs = 25_000): Promise<Record<string, unknown>> {
   const key = googleKey();
   if (!key) throw new GoogleError("Google isn't set up: add GOOGLE_CLOUD_API_KEY in Vercel.", 503, "nokey");
@@ -41,10 +62,17 @@ async function call(base: string, path: string, body: unknown, timeoutMs = 25_00
   }
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    // Never echo Google's message: it can include the request's details.
+    // Google's reason code (SERVICE_DISABLED, API_KEY_SERVICE_BLOCKED, …) says exactly what to fix. Only the
+    // code is shown and logged, never Google's message, which can repeat parts of the request.
+    const api = base === VISION ? "Cloud Vision API" : "Cloud Translation API";
+    const reason = reasonOf(json);
+    console.error(`[google] ${api} answered ${res.status}${reason ? ` ${reason}` : ""}`);
     if (res.status === 429) throw new GoogleError("Google's free limit is used up for now. Try again later.", 429, "quota");
-    if (res.status === 400 || res.status === 403) throw new GoogleError("Google refused the request. Check the key is allowed for Vision and Translation, and billing is on.", 502, "refused");
-    throw new GoogleError("Google had a problem. Try again.", 502, "down");
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      const hint = (HINTS[reason] ?? "Google refused the request to {api}.").replace(/\{api\}/g, api);
+      throw new GoogleError(`${hint} (Google said ${res.status}${reason ? ` ${reason}` : ""})`, 502, "refused");
+    }
+    throw new GoogleError(`Google had a problem (${res.status}). Try again.`, 502, "down");
   }
   return json;
 }
@@ -57,6 +85,10 @@ export async function visionImage(bytes: Uint8Array): Promise<string> {
     requests: [{ image: { content: Buffer.from(bytes).toString("base64") }, features: [{ type: "DOCUMENT_TEXT_DETECTION" }] }],
   });
   const r = (json.responses as Annotated[] | undefined)?.[0];
+  if (r?.error && !r.fullTextAnnotation) {
+    console.error("[google] Cloud Vision API couldn't read the image");
+    throw new GoogleError("Google couldn't read that image. Try a screenshot or a JPG photo.", 422, "refused");
+  }
   return r?.fullTextAnnotation?.text ?? "";
 }
 
