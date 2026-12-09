@@ -33,7 +33,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   if (!UUID.test(memberId)) return reply(400, { ok: false, error: "Pick who you are first." });
 
   let action: Record<string, unknown>;
-  if (body.action === "check") {
+  if (body.action === "vote") {
+    // A 👍 on an idea: its own server function (nl_guest_vote, migration 014); nl_guest_plan is unchanged.
+    const itemId = String(body.itemId ?? "");
+    if (!UUID.test(itemId) || typeof body.vote !== "boolean") return reply(400, { ok: false, error: "That didn't look right. Reload the page." });
+    action = { action: "vote", memberId, itemId, vote: body.vote };
+  } else if (body.action === "check") {
     const itemId = String(body.itemId ?? "");
     if (!UUID.test(itemId) || typeof body.checked !== "boolean") return reply(400, { ok: false, error: "That didn't look right. Reload the page." });
     action = { action: "check", memberId, itemId, checked: body.checked, checkId: planCheckId(itemId, memberId) };
@@ -61,6 +66,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   const str = (v: unknown) => (typeof v === "string" && v.length <= 40 ? v : null);
   const viewer = await viewerFor(admin, token, { p: memberId, k: str(body.k), s: str(body.s) }, req.cookies.get(cookieName(token))?.value);
   if (!viewer.verified) return reply(403, { ok: false, code: "signin", error: "Sign in again: tap your name at the top and type your date of birth." });
+  if (action.action === "vote") {
+    const { data, error } = await admin.rpc("nl_guest_vote", { p_token: token, p_member: memberId, p_item: action.itemId, p_vote: action.vote });
+    if (error) {
+      const missing = error.code === "PGRST202" || error.code === "42883" || /could not find the function|does not exist/i.test(error.message);
+      return reply(missing ? 409 : 502, { ok: false, error: missing ? "The trip owner needs to update the app before you can vote here." : "Couldn't reach the server. Try again in a minute." });
+    }
+    const res = data as { status?: string; error?: string; votes?: unknown } | null;
+    if (res?.status !== "applied") return reply(409, { ok: false, error: res?.error ?? "Couldn't save that." });
+    return reply(200, { ok: true, votes: Array.isArray(res.votes) ? res.votes : [] });
+  }
   const { data, error } = await admin.rpc("nl_guest_plan", { p_token: token, p_action: action });
   if (error) {
     const missing = error.code === "PGRST202" || error.code === "42883" || /could not find the function|does not exist/i.test(error.message);

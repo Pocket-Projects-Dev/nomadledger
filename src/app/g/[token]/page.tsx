@@ -16,6 +16,14 @@ import { upiNote } from "@/lib/share/messages";
 import type { LocalMember } from "@/lib/local/types";
 import { planCheckFromRow, planItemFromRow } from "@/lib/local/rows";
 import { GuestPlan } from "@/components/GuestPlan";
+import { GuestExpense, type MyRequest } from "@/components/GuestExpense";
+import { GuestCheckin, GuestRecap } from "@/components/V14Bits";
+import { daySummaries, daysToJson } from "@/lib/checkin";
+import { recap, recapToJson } from "@/lib/recap";
+import { cleanVotes } from "@/lib/plan/votes";
+import { addressForTranslation, stayAddress } from "@/lib/plan/driver";
+import { getTranslations } from "@/lib/google/translations";
+import { COMMON_CURRENCIES } from "@/lib/money/currencies";
 
 export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -58,7 +66,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   if (tripErr) return <Message title="Can't load this trip right now" body="The server is having a moment. Try again in a minute." />;
   if (!tripRow) return <Message title="This link isn't active" body="It may have been turned off, or the trip hasn't synced yet. Ask the owner for a new link." />;
 
-  const [{ data: m }, { data: e }, { data: s }, { data: c }, { data: w }, { data: tu }, { data: pi }, { data: pc }] = await Promise.all([
+  const [{ data: m }, { data: e }, { data: s }, { data: c }, { data: w }, { data: tu }, { data: pi }, { data: pc }, { data: iv }] = await Promise.all([
     admin.from("members").select("*").eq("trip_id", tripRow.id),
     admin.from("expenses").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
     admin.from("settlements").select("*").eq("trip_id", tripRow.id).eq("deleted", false).order("local_date", { ascending: false }),
@@ -69,6 +77,8 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
     // The trip plan (none before migration 010: an error here just means no plan).
     admin.from("plan_items").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
     admin.from("plan_checks").select("item_id, member_id, checked").eq("trip_id", tripRow.id),
+    // 👍 on ideas (none before migration 014: an error here just means no votes).
+    admin.from("idea_votes").select("item_id, member_id, created_at").eq("trip_id", tripRow.id).eq("voted", true).order("created_at", { ascending: true }),
   ]);
   const wallets = (w ?? []).map(walletFromRow);
   const topups = (tu ?? []).map(topupFromRow);
@@ -121,14 +131,32 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   // India and Sri Lanka share a clock; good enough to pick which plan section opens first.
   const todayHere = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const firstStop = planItems.filter((x) => x.kind === "base" && x.startsOn).map((x) => x.startsOn!).sort()[0];
+  const votes = cleanVotes(Object.fromEntries(Object.entries(((iv ?? []) as Array<{ item_id: string; member_id: string }>).reduce<Record<string, string[]>>((a, r) => {
+    (a[r.item_id] ??= []).push(r.member_id); return a;
+  }, {}))));
+  // Stay addresses in Sinhala and Tamil, rendered into the page so the saved copy has them offline.
+  // Kept in the database after the first time; a slow Google holds the page up 3 seconds at most.
+  const addresses = planItems.filter((x) => x.kind === "stay").map((x) => addressForTranslation(stayAddress(x.note))).filter((x): x is string => !!x);
+  const translations = addresses.length ? await getTranslations(admin, addresses, undefined, 3000).catch(() => ({})) : {};
   const plan = planItems.length ? (
     <GuestPlan token={token} tripId={trip.id} tripName={trip.name} meId={me && !me.deleted ? me.id : null} verified={verified}
       auth={verified && proof ? { p: me!.id, ...proof } : null}
       people={members.map((x) => ({ id: x.id, name: x.displayName, isOwner: x.isOwner }))}
-      items={planItems} checks={planChecks}
+      items={planItems} checks={planChecks} votes={votes} translations={translations}
       defaultView={firstStop && todayHere < firstStop && planItems.some((x) => x.kind === "pack") ? "packing" : "itinerary"} />
   ) : null;
   const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const ownerFirst = members.find((x) => x.isOwner)?.displayName.split(/\s+/)[0] ?? "the trip owner";
+  // v14: a signed-in friend's own expense requests (none before migration 014).
+  const { data: rq } = verified && me ? await admin.from("expense_requests").select("id, title, amount_minor, currency, local_date, status, created_at, decided_at")
+    .eq("trip_id", trip.id).eq("member_id", me.id).order("created_at", { ascending: false }).limit(30) : { data: null };
+  const myRequests = ((rq ?? []) as Array<MyRequest & { decided_at: string | null }>)
+    .filter((x) => x.status === "pending" || !x.decided_at || Date.now() - new Date(x.decided_at).getTime() < 14 * 86_400_000)
+    .map((x) => ({ ...x, amount_minor: String(x.amount_minor) }));
+  // The latest expense's currency first (LKR once the trip is under way), then the trip's own and the
+  // other used ones, then every other currency the app knows.
+  const expenseCurrencies = [...new Set([...expenses.slice(0, 1).map((x) => x.originalCurrency), trip.baseCurrency, ...expenses.map((x) => x.originalCurrency), ...COMMON_CURRENCIES.map((c) => c.code)])]
+    .filter((c) => COMMON_CURRENCIES.some((k) => k.code === c));
 
   return (
     <main className="mx-auto max-w-[560px] px-4 py-6">
@@ -175,7 +203,13 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
           people={members.filter((x) => !x.isOwner).map((x) => ({ id: x.id, name: x.displayName }))} />
       ) : null}
 
+      {!trip.closedAt ? <GuestCheckin days={daysToJson(daySummaries(expenses))} currency={trip.baseCurrency} /> : null}
+      {verified && me && !trip.closedAt ? (
+        <GuestExpense token={token} meId={me.id} auth={proof ? { p: me.id, ...proof } : null} ownerFirst={ownerFirst} mine={myRequests}
+          people={members.map((x) => ({ id: x.id, name: x.displayName }))} currencies={expenseCurrencies} />
+      ) : null}
       {!trip.closedAt ? plan : null}
+      <GuestRecap recap={recapToJson(recap(trip, allMembers, expenses, planItems, planChecks, todayHere))} tripName={`${trip.emoji} ${trip.name}`.trim()} currency={trip.baseCurrency} />
 
       <h2 id="settle" className="display mb-2 scroll-mt-4 text-[20px] font-bold">{me ? (transfers.length ? "To settle up" : "Nothing to pay") : "Who pays whom"}</h2>
       {transfers.length === 0 ? (

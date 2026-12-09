@@ -72,6 +72,7 @@ The sign-in screen only shows **Continue with Google** when Vercel has `NEXT_PUB
    | `NEXT_PUBLIC_SUPABASE_URL` | Project URL from 2a |
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key from 2a |
    | `SUPABASE_SECRET_KEY` | Secret key from 2a |
+   | `GOOGLE_CLOUD_API_KEY` | Optional, v14: see "Google Vision and Translation key" below. Server only, never `NEXT_PUBLIC_` |
 
 4. Click **Deploy**. When it finishes, open the `.vercel.app` address.
    - If you see **"Almost there"**, an environment variable is missing. Add it under **Settings → Environment Variables**, then **Deployments → ⋯ → Redeploy**. Public variables are built into the app, so they only take effect after a redeploy.
@@ -134,6 +135,21 @@ The app shows Google map previews without any key. A key switches them to Google
 9. Check: open a trip's Plan, a stay's map should show. If it shows a grey "can't load Google Maps correctly" box, the website list in step 6 doesn't match your address. Fix it, or delete the Vercel variable and redeploy to go back to the keyless map.
 
 The key is visible in the app's code by design (every Google embed key is); the website and API restrictions are what protect it.
+
+## Google Vision and Translation key (v14: scanning, Drop documents, driver card)
+
+Without this key everything else works; Scan receipt and Drop documents say the key is missing, and the "Show the driver" card shows the address in English only.
+
+1. **console.cloud.google.com** → the same project as the map key (or a new one) → make sure **Billing** is linked. Vision gives 1,000 pages a month free; Translation gives 500,000 characters a month free. A trip uses a tiny fraction.
+2. **☰ → APIs & Services → Library** → enable **Cloud Vision API**, then enable **Cloud Translation API**.
+3. **Credentials → Create credentials → API key** → **Edit API key**:
+   - **Name:** `nomadledger server`
+   - **Application restrictions:** None (the key is only ever used by the app's server, never in a browser)
+   - **API restrictions → Restrict key** → tick only **Cloud Vision API** and **Cloud Translation API** → **Save**
+4. Vercel → **Settings → Environment Variables** → add `GOOGLE_CLOUD_API_KEY` with the key, **Production** only. **Never** add `NEXT_PUBLIC_` in front of it. → **Save** → **Deployments → ⋯ → Redeploy**.
+5. Check: open a stay → **Show driver**. Sinhala and Tamil appear under the trip name within a few seconds.
+
+What goes to Google: receipt photos you scan, and the PDFs and photos you put through **Drop documents** (ETAs and the Acko policy include passport numbers). Google returns the text; the app uses it there and then and keeps none of it. Only the translated stay addresses are kept (in a server-only table) so Google is asked once per address.
 
 ## Friends' sign-in (date of birth)
 

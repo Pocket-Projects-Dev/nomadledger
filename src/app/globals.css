@@ -272,3 +272,26 @@ button:focus-visible > .tick { box-shadow: 0 0 0 3px var(--brand-soft); }
 /* Five tabs on a small phone: a touch smaller so labels keep some air. */
 .tabbar[data-count="5"] { gap: 2px; }
 .tabbar[data-count="5"] .tab { font-size: 13px; padding-inline: 2px; }
+
+/* ---------- v14 ---------- */
+/* 👍 on an idea. A real button: 44px tall touch area, the pill inside it smaller. */
+.vote {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 36px; min-width: 52px; padding: 0 10px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--card); color: var(--ink);
+  font-size: 14px; font-weight: 600; cursor: pointer; justify-content: center;
+}
+.vote.is-on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-strong); }
+.vote:disabled { cursor: default; opacity: 0.85; }
+/* "Show the driver": full screen, high contrast, readable at arm's length in sunlight. */
+.driver {
+  position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  background: #0b1220; color: #ffffff;
+}
+.driver-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; border-radius: 14px;
+  background: #ffffff; color: #0b1220; font-size: 18px; font-weight: 700;
+}
+.driver-btn-quiet { background: rgba(255,255,255,0.12); color: #ffffff; }
+/* Daily spend check-in at the top of Expenses. */
+.checkin { border-radius: 14px; border: 1px solid var(--border); background: var(--card); padding: 12px 14px; border-left: 4px solid var(--accent); }

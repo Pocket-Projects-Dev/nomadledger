@@ -12,6 +12,9 @@ import { AreaRouteLink, FileRow, NoteText, OnlyBadge, StayView, TickButton, Toda
 import { saveTextFile } from "@/lib/share/device";
 import { PinMap, PlanSearch } from "./PlanTools";
 import { Search as SearchIcon } from "lucide-react";
+import { VoteButton } from "./V14Bits";
+import { applyVote, sortByVotes, type Votes } from "@/lib/plan/votes";
+import { addressForTranslation, stayAddress, type DriverLangs } from "@/lib/plan/driver";
 
 type View = "itinerary" | "packing" | "docs" | "map";
 type Check = { itemId: string; memberId: string; checked: boolean };
@@ -29,9 +32,11 @@ const localDay = () => {
  * birth) or opened their own link (the server leaves the rest out). Ticks are sent straight away; with no signal they're undone and
  * the friend is told. Files opened once stay on the phone for no-signal moments.
  */
-export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: initialItems, checks: initialChecks, defaultView, verified }: {
+export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: initialItems, checks: initialChecks, defaultView, verified, votes: initialVotes = {}, translations = {} }: {
   token: string; tripId: string; tripName: string; meId: string | null; auth: GuestAuth | null; verified: boolean;
   people: Person[]; items: LocalPlanItem[]; checks: Check[]; defaultView: View;
+  /** v14: 👍 on ideas (idea id → who), and stay addresses in Sinhala/Tamil, both from the server. */
+  votes?: Votes; translations?: Record<string, DriverLangs>;
 }) {
   const [view, setView] = useState<View>(defaultView);
   // What the server last said (refreshed live), plus this phone's changes still waiting for signal.
@@ -55,6 +60,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
   const { items, checks } = meId
     ? applyQueue(withConfirmed, baseChecks, [...confirmed.filter((x) => x.a.action === "check").map((x) => x.a), ...queue], meId, tripId)
     : { items: baseItems, checks: baseChecks };
+  const votes = [...confirmed.map((x) => x.a), ...queue].reduce<Votes>((v, a) => (a.action === "vote" && meId ? applyVote(v, a.itemId, meId, a.vote) : v), initialVotes);
   const [msg, setMsg] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [today, setToday] = useState<string | null>(null);
@@ -135,7 +141,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
         sentAny = true;
         const row = next.action === "add" && r.row ? planItemFromRow(r.row) : undefined;
         // A newer tick for the same item replaces an older confirmed one.
-        setConfirmed((list) => [...list.filter((x) => !(next.action === "check" && x.a.action === "check" && x.a.itemId === next.itemId)), { a: next, row, at: Date.now() }]);
+        setConfirmed((list) => [...list.filter((x) => !((next.action === "check" || next.action === "vote") && x.a.action === next.action && x.a.itemId === next.itemId)), { a: next, row, at: Date.now() }]);
       } else {
         setMsg(r.error ?? "One change couldn't be saved.");
       }
@@ -174,6 +180,11 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
     queueUp({ qid: crypto.randomUUID(), action: "check", itemId: item.id, checked: next, group });
   }
 
+  function vote(item: LocalPlanItem) {
+    if (!meId) return;
+    queueUp({ qid: crypto.randomUUID(), action: "vote", itemId: item.id, vote: !(votes[item.id] ?? []).includes(meId) });
+  }
+
   async function add(kind: "place" | "idea" | "pack", title: string, parentId?: string, area?: string | null): Promise<boolean> {
     queueUp({ qid: crypto.randomUUID(), action: "add", id: crypto.randomUUID(), kind, title: title.trim().slice(0, 120), parentId: parentId ?? null, area: area ?? null });
     return true;
@@ -190,6 +201,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
     setMsg(ok === hrefs.length ? null : `Saved ${ok} of ${hrefs.length}. Try again with better signal.`);
   }
 
+  const langsFor = (stay: LocalPlanItem) => { const a = addressForTranslation(stayAddress(stay.note)); return a ? translations[a] ?? null : null; };
   const bases = sortStops(live.filter((i) => i.kind === "base"));
   const under = (id: string, kind: LocalPlanItem["kind"]) => live.filter((i) => i.parentId === id && i.kind === kind);
   const stayOf = (baseId: string) => under(baseId, "stay")[0];
@@ -277,7 +289,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
                 <p className="display text-[18px] font-bold">{b.title}{now ? <span className="ml-2 rounded-full bg-[var(--brand-soft)] px-2 py-0.5 align-middle text-[12px] font-semibold text-brand">Now</span> : null}</p>
                 <p className="text-[13px] text-muted">{stopDates(b)}</p>
                 {b.note ? <NoteText text={b.note} className="mt-2 text-[14px] text-muted" /> : null}
-                {stay ? <StayView stay={stay} base={b} tripName={tripName} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} /> : null}
+                {stay ? <StayView stay={stay} base={b} tripName={tripName} driverLangs={langsFor(stay)} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} /> : null}
                 {areas.map((area) => {
                   const pins = places.filter((p) => (p.area ?? b.title) === area).map(pinOf).filter((p): p is Pin => !!p);
                   const routeHere = <AreaRouteLink stay={stay ? pinOf(stay) : null} places={pins} />;
@@ -307,9 +319,10 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
             <div className="card p-4">
               <p className="display text-[17px] font-bold">Ideas</p>
               <ul className="mt-1">
-                {ideas.map((p) => (
+                {sortByVotes(ideas, votes).map((p) => (
                   <Row key={p.id} item={p} checked={doneBy(p.id).length > 0} canTick={!!meId} onToggle={() => void toggle(p)}
-                    sub={[p.note, p.addedBy ? `added by ${nameOf(p.addedBy)}` : null].filter(Boolean).join(" · ")} />
+                    sub={[p.note, p.addedBy ? `added by ${nameOf(p.addedBy)}` : null].filter(Boolean).join(" · ")}
+                    extra={<VoteButton title={p.title} voters={votes[p.id] ?? []} mine={!!meId && (votes[p.id] ?? []).includes(meId)} nameOf={nameOf} onToggle={meId ? () => vote(p) : undefined} />} />
                 ))}
               </ul>
               {meId ? <AddRow placeholder="Add an idea" onAdd={(t) => add("idea", t)} /> : null}
@@ -368,7 +381,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
             <div className="card p-4">
               <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
               {route ? <a className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={route} target="_blank" rel="noreferrer"><Route size={15} /> Route through all stays</a> : null}
-              {stays.map(({ s, b }) => <StayView key={s.id} stay={s} base={b} tripName={tripName} showBase defaultOpen fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />)}
+              {stays.map(({ s, b }) => <StayView key={s.id} stay={s} base={b} tripName={tripName} showBase defaultOpen driverLangs={langsFor(s)} fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />)}
             </div>
           ) : null}
         </div>
@@ -377,8 +390,8 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
   );
 }
 
-function Row({ item, checked, canTick, onToggle, sub, link, linkLabel }: {
-  item: LocalPlanItem; checked: boolean; canTick: boolean; onToggle: () => void; sub?: string; link?: string; linkLabel?: string;
+function Row({ item, checked, canTick, onToggle, sub, link, linkLabel, extra }: {
+  item: LocalPlanItem; checked: boolean; canTick: boolean; onToggle: () => void; sub?: string; link?: string; linkLabel?: string; extra?: React.ReactNode;
 }) {
   return (
     <li className="flex items-center gap-3 py-1.5">
@@ -387,6 +400,7 @@ function Row({ item, checked, canTick, onToggle, sub, link, linkLabel }: {
         <span className={`block ${checked ? "text-muted line-through" : ""}`}>{item.title}</span>
         {sub ? <span className="block text-[12px] text-muted">{sub}</span> : null}
       </span>
+      {extra}
       {link ? <a className="shrink-0 rounded-lg px-2 py-1 text-[13px] text-brand" href={link} target="_blank" rel="noreferrer" aria-label={linkLabel}>Map</a> : null}
     </li>
   );

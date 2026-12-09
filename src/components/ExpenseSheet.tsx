@@ -13,7 +13,9 @@ import { convertMinor, formatMoney, normaliseRate, parseAmount, rateFromAmounts,
 import { describeExpenseChange } from "@/lib/ledger/history";
 import { walletState } from "@/lib/ledger/wallets";
 import type { LocalTopup, LocalWallet } from "@/lib/local/types";
-import { Banknote, CreditCard, ListChecks, Smartphone } from "lucide-react";
+import { Banknote, CreditCard, ListChecks, ScanLine, Smartphone } from "lucide-react";
+import { prepareFile } from "@/lib/plan/files";
+import { amountInputText } from "@/lib/scan/receipt";
 import { ItemsEditor } from "./ItemsEditor";
 import { feeLabel, withFee } from "@/lib/fx/fee";
 import type { FxMethod, LocalExpense, LocalMember, LocalTrip } from "@/lib/local/types";
@@ -22,9 +24,16 @@ import { CATEGORIES, categoryOf } from "./categories";
 
 type SplitMode = "equal" | "exact" | "percent" | "shares";
 
-export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMembers, expense, lastExpense, wallets = [], topups = [], expenses = [] }: {
+/** Values to start a new expense with (a friend's request being reviewed). UI only: saving is unchanged. */
+export type ExpensePrefill = {
+  amount: string; currency: string; title: string; category: string; date: string; payerId: string;
+  splitIds: string[]; notes: string | null;
+};
+
+export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMembers, expense, lastExpense, wallets = [], topups = [], expenses = [], prefill = null, onSaved, heading }: {
   open: boolean; onClose: () => void; trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; expense: LocalExpense | null; lastExpense: LocalExpense | null;
   wallets?: LocalWallet[]; topups?: LocalTopup[]; expenses?: LocalExpense[];
+  prefill?: ExpensePrefill | null; onSaved?: (id: string) => void; heading?: string;
 }) {
   // People removed from the trip still show up in old expenses that include them.
   const members = useMemo(() => {
@@ -55,6 +64,9 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
   const [showItems, setShowItems] = useState(false);
   const [showCurrency, setShowCurrency] = useState(false);
   const [saving, submit] = useSubmit();
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState<string | null>(null);
+  const scanRef = useRef<HTMLInputElement>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const held = useRef(false);
 
@@ -103,8 +115,23 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       setPercent({});
       setShares(Object.fromEntries(ids.map((id) => [id, 1])));
       setShowSplit(false);
+      if (prefill) {
+        setAmountStr(prefill.amount);
+        setCurrency(prefill.currency);
+        setTitle(prefill.title);
+        setCategory(prefill.category);
+        setDate(prefill.date);
+        setWalletId(null);
+        setPayMethod(null);
+        setPayer(ids.includes(prefill.payerId) ? prefill.payerId : owner?.id ?? "");
+        const chosen = prefill.splitIds.filter((id) => ids.includes(id));
+        setEqualIds(chosen.length ? chosen : ids);
+        setShowSplit(chosen.length > 0 && chosen.length < ids.length);
+        setNotes(prefill.notes ?? "");
+      }
     }
-  }, [open, expense]); // eslint-disable-line react-hooks/exhaustive-deps
+    setScanMsg(null);
+  }, [open, expense, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Look up the day's rate for foreign currencies (cached on the device for offline use).
   useEffect(() => {
@@ -184,7 +211,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
 
   const save = (addAnother: boolean) => submit(async () => {
     if (!canSave || !rate) return;
-    await saveExpense({
+    const savedId = await saveExpense({
       id: expense?.id,
       tripId: trip.id,
       title: title.trim() || categoryOf(category).label,
@@ -203,6 +230,8 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       notes: notes.trim() || null,
     });
     haptic(15);
+    onSaved?.(savedId);
+    if (onSaved) addAnother = false;
     toast(addAnother && !expense ? "Saved. Add the next one." : navigator.onLine ? "Saved" : "Saved on this device. It will sync when you're back online.");
     if (addAnother && !expense) {
       setAmountStr(""); setTitle(""); setNotes(""); setCharged(""); setRateOverride("");
@@ -210,6 +239,34 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
       onClose();
     }
   });
+
+  /** Scan receipt: fills amount, currency, what for and the day. Never saves by itself. */
+  async function scan(f: File | undefined) {
+    if (!f) return;
+    if (!navigator.onLine) { setScanMsg("Scanning needs signal. Type it in for now."); return; }
+    setScanning(true); setScanMsg(null);
+    try {
+      const prep = await prepareFile(f);
+      if (!prep.ok || prep.type === "application/pdf") { setScanMsg(prep.ok ? "Use a photo or screenshot." : prep.error); return; }
+      const body = new FormData();
+      body.set("file", new File([prep.blob], prep.name, { type: prep.type }));
+      body.set("currency", currency);
+      const r = await fetch("/api/scan/receipt", { method: "POST", body });
+      const j = (await r.json().catch(() => ({}))) as { guess?: { amount: string | null; currency: string; title: string | null; date: string | null } | null; error?: string };
+      const g = j.guess;
+      if (!r.ok || !g) { setScanMsg(j.error ?? "Couldn't read that. Type it in."); return; }
+      const filled: string[] = [];
+      if (g.amount) { setAmountStr(amountInputText(g.amount)); filled.push("amount"); }
+      if (g.currency && isCurrencyCode(g.currency)) setCurrency(g.currency);
+      if (g.title) { setTitle(g.title.slice(0, 120)); filled.push("what for"); }
+      if (g.date && g.date <= todayLocal()) { setDate(g.date); filled.push("day"); }
+      setScanMsg(filled.length ? `Filled ${filled.join(", ")}. Check them, then save.` : "Couldn't find an amount. Type it in.");
+    } catch {
+      setScanMsg("Couldn't reach the server. Try again.");
+    } finally {
+      setScanning(false);
+    }
+  }
 
   // Keypad (on-screen and physical keyboard).
   function press(k: string) {
@@ -248,7 +305,7 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
     <Sheet
       open={open}
       onClose={onClose}
-      title={expense ? "Edit expense" : "Add expense"}
+      title={heading ?? (expense ? "Edit expense" : "Add expense")}
       footer={
         <button
           className="btn btn-primary w-full"
@@ -262,6 +319,15 @@ export function ExpenseSheet({ open, onClose, trip, members: liveMembers, allMem
         </button>
       }
     >
+      {!expense && !prefill ? (
+        <>
+          <input ref={scanRef} type="file" accept="image/*" hidden onChange={(e) => { void scan(e.target.files?.[0]); e.target.value = ""; }} />
+          <button type="button" className="btn btn-quiet mb-3 w-full" disabled={scanning} onClick={() => scanRef.current?.click()}>
+            <ScanLine size={16} /> {scanning ? "Reading…" : "Scan receipt or UPI screenshot"}
+          </button>
+          {scanMsg ? <p className="-mt-1 mb-3 text-[13px] text-muted" role="status">{scanMsg}</p> : null}
+        </>
+      ) : null}
       {/* amount */}
       <div className="mb-3 flex items-end justify-between gap-3">
         <button type="button" className={`chip text-[15px] font-bold ${foreign ? "is-foreign" : ""}`} onClick={() => setShowCurrency((v) => !v)} aria-expanded={showCurrency} aria-label={`Currency: ${currency}. Change`}>

@@ -13,6 +13,8 @@ tbl(name) as (values ('trips'),('members'),('expenses'),('settlements'),('ledger
 -- ---------------------------------------------------------------- setup
 schema_version as (
   select case
+    when to_regclass('public.expense_requests') is not null and to_regclass('public.idea_votes') is not null and to_regclass('public.translations') is not null
+         and to_regprocedure('public.nl_expense_request_decide(uuid,uuid,uuid,text,uuid)') is not null then 14
     when to_regclass('public.guest_access') is not null and to_regprocedure('public.nl_guest_signin(uuid,uuid,text,text,text)') is not null then 13
     when to_regclass('public.drive_files') is not null and to_regclass('public.drive_links') is not null then 12
     when exists (select 1 from information_schema.columns where table_schema='public' and table_name='plan_items' and column_name='file_path') then 11
@@ -31,8 +33,8 @@ schema_version as (
 ),
 c_version as (
   select 'Setup: migrations run'::text as check_name,
-         case when v = 13 then 'PASS' else 'FAIL' end as status,
-         case when v = 13 then 'Database is on version 13 (001–013 all run)'
+         case when v = 14 then 'PASS' else 'FAIL' end as status,
+         case when v = 14 then 'Database is on version 14 (001–014 all run)'
               else format('Database is on version %s. Run migration %s next, then the rest in order.', v, lpad((v + 1)::text, 3, '0')) end as detail
   from schema_version
 ),
@@ -295,6 +297,32 @@ c_files as (
                then (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.plan_items where file_path is not null and not deleted', false, true, '')))[1]::text::int
                else 0 end as files) x
 ),
+c_v14 as (
+  select 'Security: friends'' expenses, votes and translations are server-only',
+         case when (select v from schema_version) < 14 then 'INFO'
+              when exists (select 1 from pg_class where oid in (to_regclass('public.expense_requests'), to_regclass('public.idea_votes'), to_regclass('public.translations')) and not relrowsecurity) then 'FAIL'
+              when exists (select 1 from pg_policies where schemaname = 'public' and tablename in ('expense_requests', 'idea_votes', 'translations')) then 'FAIL'
+              when exists (select 1 from (values ('public.expense_requests'), ('public.idea_votes'), ('public.translations')) t(n), (values ('anon'), ('authenticated')) r(role)
+                           where has_table_privilege(r.role, t.n, 'SELECT') or has_table_privilege(r.role, t.n, 'INSERT') or has_table_privilege(r.role, t.n, 'UPDATE')) then 'FAIL'
+              when exists (select 1 from (values ('public.nl_guest_expense_request(uuid,uuid,jsonb)'), ('public.nl_expense_requests_list(uuid,uuid)'), ('public.nl_expense_request_decide(uuid,uuid,uuid,text,uuid)'),
+                                                 ('public.nl_guest_vote(uuid,uuid,uuid,boolean)'), ('public.nl_owner_vote(uuid,uuid,uuid,boolean)'), ('public.nl_idea_votes(uuid,uuid)'), ('public.nl_set_vote(uuid,uuid,uuid,boolean)'), ('public.nl_can_manage(uuid,uuid)')) f(sig),
+                                (values ('anon'), ('authenticated')) r(role)
+                           where has_function_privilege(r.role, f.sig, 'execute')) then 'FAIL'
+              else 'PASS' end,
+         case when (select v from schema_version) < 14 then 'Arrives with migration 014'
+              when exists (select 1 from pg_class where oid in (to_regclass('public.expense_requests'), to_regclass('public.idea_votes'), to_regclass('public.translations')) and not relrowsecurity) then 'Row level security is OFF on a v14 table; re-run migration 014 now'
+              when exists (select 1 from pg_policies where schemaname = 'public' and tablename in ('expense_requests', 'idea_votes', 'translations')) then 'A v14 table has access rules; it must have none. Re-run migration 014'
+              when exists (select 1 from (values ('public.expense_requests'), ('public.idea_votes'), ('public.translations')) t(n), (values ('anon'), ('authenticated')) r(role)
+                           where has_table_privilege(r.role, t.n, 'SELECT') or has_table_privilege(r.role, t.n, 'INSERT') or has_table_privilege(r.role, t.n, 'UPDATE')) then 'Signed-in or signed-out users can reach a v14 table; re-run migration 014 now'
+              when exists (select 1 from (values ('public.nl_guest_expense_request(uuid,uuid,jsonb)'), ('public.nl_expense_requests_list(uuid,uuid)'), ('public.nl_expense_request_decide(uuid,uuid,uuid,text,uuid)'),
+                                                 ('public.nl_guest_vote(uuid,uuid,uuid,boolean)'), ('public.nl_owner_vote(uuid,uuid,uuid,boolean)'), ('public.nl_idea_votes(uuid,uuid)'), ('public.nl_set_vote(uuid,uuid,uuid,boolean)'), ('public.nl_can_manage(uuid,uuid)')) f(sig),
+                                (values ('anon'), ('authenticated')) r(role)
+                           where has_function_privilege(r.role, f.sig, 'execute')) then 'A v14 function can be called directly; re-run migration 014 now'
+              else format('Server only. %s expenses from friends waiting, %s votes, %s saved translations',
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.expense_requests where status = ''pending''', false, true, '')))[1]::text,
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.idea_votes where voted', false, true, '')))[1]::text,
+                          (xpath('/row/n/text()', query_to_xml('select count(*) as n from public.translations', false, true, '')))[1]::text) end
+),
 c_stamp as (
   select 'Live refresh: change stamp locked to the server',
          case when to_regprocedure('public.nl_trip_stamp(uuid)') is null then 'INFO'
@@ -378,7 +406,7 @@ report as (
   union all select * from c_fn union all select * from c_triggers union all select * from c_deferred union all select * from c_realtime
   union all select * from c_seq union all select * from c_txn_zero union all select * from c_trip_zero union all select * from c_shares
   union all select * from c_ledger_match union all select * from c_orphans union all select * from c_people union all select * from c_same_currency
-  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_guest union all select * from c_ops
+  union all select * from c_owner union all select * from c_provisional union all select * from c_history union all select * from c_claims union all select * from c_cards union all select * from c_plan union all select * from c_files union all select * from c_stamp union all select * from c_drive union all select * from c_guest union all select * from c_v14 union all select * from c_ops
   union all select * from c_counts union all select * from c_activity
 )
 select status, check_name as "check", detail

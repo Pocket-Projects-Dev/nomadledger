@@ -1,5 +1,47 @@
 # Changelog
 
+## v14 · 9 Dec 2026 · Friends add expenses, scan receipts, drop documents, driver card, votes, check-in, recap
+
+**Run first, in Supabase → SQL Editor:** `database/migrations/014_friends_v14.sql`, then `database/health/health_check.sql` (expect "version 14" and no FAIL).
+**Files to delete by hand:** none.
+**Vercel:** add `GOOGLE_CLOUD_API_KEY` (server only, never `NEXT_PUBLIC_`), restricted to Cloud Vision API and Cloud Translation API; then redeploy. See SETUP_GUIDE, "Google Vision and Translation key". Without it, everything else works.
+**New package:** pdf-lib 1.17.1 (approved; package-lock.json changes for it only).
+
+### Friends add expenses, you approve (F1)
+- Friend's page (signed in): **Paid for something? → Add an expense**: amount, currency, what for, kind, day, who paid (them by default), split with everyone or chosen people, a note, and **Scan receipt**. With no signal it waits on their phone and sends when they're back online; a resend can't make a second one.
+- They see each one as **Waiting for you**, **Added ✓** or **Not added**.
+- Your Expenses: **"2 expenses from friends to review"** → **Review & add** opens the normal expense form filled in (heading "Add Harish's expense"); saving it is what changes balances. **Not adding** declines it. Back on the list for the next one after each.
+- A request becomes "added" once your saved expense reaches the server; until then it's hidden from the list, so it can't be added twice offline.
+
+### Scan receipt or UPI screenshot (F4)
+- Top of **Add expense** (new ones only) and in friends' form. Reads amount (grand total, net amount, amount due…; never the cash handed over or the change), currency (₹ → INR, LKR, $; "Rs" → the form's current currency), merchant or who a UPI payment went to, and the day. GPay, PhonePe and Paytm screenshots work. Fills the form; never saves by itself.
+
+### Drop documents (F2)
+- Plan → Docs → **Drop documents**: pick ETAs, e-tickets, Airbnb confirmations, the Acko policy, several in one PDF if you like. Each is split out (on your phone), named like the existing ones ("Sri Lanka ETA · Harish", "Flight ticket · Harsha"), locked to that person, and filed. Airbnb bookings go on their stay (Mirissa's 5 rooms as one file). Acko replaces the file on "Acko policy (PDF)" and keeps who can open it.
+- Fix anything before filing: type, person, stay. Anything unrecognised is left for you to pick.
+- Filing again replaces the file; it never makes a second card.
+- An ETA's date of birth can set that friend's sign-in date: pre-ticked only for friends who don't have one yet.
+- Google reads the files; the text stays on the server for that moment and is never stored or sent to your phone.
+
+### "Show the driver" (F3)
+- Every stay (your Plan and friends' pages): **Show driver** opens a full-screen card: the address big in Sinhala, then Tamil and English, **Call host** and **Open in Google Maps**. Marked "machine translated".
+- Friends' pages carry the translations inside the page, so the saved copy shows them with no signal. Your app keeps them on your phone after the first look.
+
+### Votes on ideas (F6)
+- 👍 on every idea, on your Plan and friends' pages, with the count and who. Ideas sort by votes. Friends' votes queue offline like ticks.
+
+### Daily spend check-in (F7)
+- After 6 pm, top of Expenses (and friends' pages): "Today: ₹14,200 · 40% food · biggest: Dinner ₹4,800". Before noon it shows yesterday. Nothing between noon and 6 pm. In the trip's currency.
+
+### Trip recap (F5)
+- Insights → **Trip recap**: total, each on average, a day, top category, biggest expense, who paid most, places ticked off, packing done, as a 1080×1350 picture to share. Friends get a small **Trip so far** card with their own Share. Totals only, nobody's debts.
+
+### Not in v14
+- **F8, a second organiser.** Planned as its own migration (015) and release; see `docs/F8_HANDOFF.md`.
+
+### Untouched
+- Money code, the ledger, `computeExpense`, `nl_apply_op`, `nl_apply_plan_op`, `nl_guest_plan`, migrations 001–013 and the service worker.
+
 ## v13 · 9 Dec 2026 · Friends sign in with their date of birth, Drive removed, phone fixes
 
 **Run first, in Supabase → SQL Editor:** `database/migrations/013_guest_sign_in.sql`, then `database/health/health_check.sql` (expect "version 13" and no FAIL).

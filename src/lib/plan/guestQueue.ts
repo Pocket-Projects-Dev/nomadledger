@@ -7,7 +7,9 @@ import type { LocalPlanItem } from "../local/types.ts";
  */
 export type QueuedCheck = { qid: string; action: "check"; itemId: string; checked: boolean; group: boolean };
 export type QueuedAdd = { qid: string; action: "add"; id: string; kind: "place" | "idea" | "pack"; title: string; parentId: string | null; area: string | null; lat?: number; lng?: number };
-export type Queued = QueuedCheck | QueuedAdd;
+/** A 👍 on an idea (v14). Like ticks, only the latest per idea matters. */
+export type QueuedVote = { qid: string; action: "vote"; itemId: string; vote: boolean };
+export type Queued = QueuedCheck | QueuedAdd | QueuedVote;
 export type Check = { itemId: string; memberId: string; checked: boolean };
 
 export const queueKey = (token: string, memberId: string) => `nl_queue_${token}_${memberId}`;
@@ -15,7 +17,7 @@ export const queueKey = (token: string, memberId: string) => `nl_queue_${token}_
 export function readQueue(storage: Pick<Storage, "getItem"> | null, key: string): Queued[] {
   try {
     const v = JSON.parse(storage?.getItem(key) ?? "[]");
-    return Array.isArray(v) ? v.filter((x) => x && (x.action === "check" || x.action === "add")).slice(0, 200) : [];
+    return Array.isArray(v) ? v.filter((x) => x && (x.action === "check" || x.action === "add" || x.action === "vote")).slice(0, 200) : [];
   } catch { return []; }
 }
 export function writeQueue(storage: Pick<Storage, "setItem" | "removeItem"> | null, key: string, q: Queued[]): void {
@@ -25,6 +27,7 @@ export function writeQueue(storage: Pick<Storage, "setItem" | "removeItem"> | nu
 /** Only the latest tick per item matters: drop earlier ones for the same item. */
 export function enqueue(q: Queued[], next: Queued): Queued[] {
   if (next.action === "check") return [...q.filter((x) => !(x.action === "check" && x.itemId === next.itemId)), next];
+  if (next.action === "vote") return [...q.filter((x) => !(x.action === "vote" && x.itemId === next.itemId)), next];
   return [...q, next];
 }
 
@@ -43,7 +46,7 @@ export function applyQueue(items: LocalPlanItem[], checks: Check[], q: Queued[],
         scope: a.kind === "pack" ? "each" : null, assigneeIds: [], position: maxPos + added, addedBy: meId, version: 0, deleted: false,
         createdAt: "", updatedAt: "", lat: a.lat ?? null, lng: a.lng ?? null,
       }];
-    } else {
+    } else if (a.action === "check") {
       const cleared = !a.checked && a.group ? outChecks.map((c) => (c.itemId === a.itemId ? { ...c, checked: false } : c)) : outChecks;
       outChecks = [...cleared.filter((c) => !(c.itemId === a.itemId && c.memberId === meId)), { itemId: a.itemId, memberId: meId, checked: a.checked }];
     }

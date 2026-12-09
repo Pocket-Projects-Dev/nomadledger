@@ -14,6 +14,8 @@ import { googleCalendarLink, icsFile, icsFileName, stayEvent, tripEvents, type S
 import { areaRoute } from "@/lib/plan/routes";
 import type { Pin } from "@/lib/plan/pins";
 import type { LocalPlanItem } from "@/lib/local/types";
+import type { DriverLangs } from "@/lib/plan/driver";
+import { DriverChip } from "./V14Bits";
 
 export const chip = "btn btn-quiet min-h-0 gap-1.5 bg-card px-3 py-1.5 text-[13px]";
 
@@ -71,9 +73,11 @@ export function MapPreview({ item, label, height = 150, zoom = 16 }: {
 }
 
 /** Where we're staying: name, address, map, and the buttons you need on arrival. */
-export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit, defaultOpen = false, tripName }: {
+export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit, defaultOpen = false, tripName, driverLangs, translateUrl }: {
   stay: LocalPlanItem; base: LocalPlanItem; showBase?: boolean; fileHref?: string | null; downloadHref?: string | null;
   onEdit?: () => void; defaultOpen?: boolean; tripName?: string;
+  /** "Show the driver": translations from the server (friends' pages) or where to ask for them (owner). */
+  driverLangs?: DriverLangs | null; translateUrl?: string | null;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [first, ...rest] = (stay.note ?? "").split("\n");
@@ -96,6 +100,7 @@ export function StayView({ stay, base, showBase, fileHref, downloadHref, onEdit,
       ) : <div className="flex items-start gap-2.5"><BedDouble size={18} className="mt-0.5 shrink-0 text-brand" />{head}</div>}
       <MapPreview item={stay} />
       <div className="mt-2.5 flex flex-wrap gap-2">
+        <DriverChip stay={stay} langs={driverLangs} translateUrl={translateUrl} />
         {phone ? <a className={chip} href={`tel:${phone}`} aria-label={`Call the host of ${stay.title}`}><Phone size={14} /> Call host</a> : null}
         {pin ? <a className={chip} href={directionsLink(pin)} target="_blank" rel="noreferrer" aria-label={`Directions to ${stay.title}`}><Navigation size={14} /> Directions</a>
           : <a className={chip} href={mapsLink(stay.title, first || base.title)} target="_blank" rel="noreferrer" aria-label={`${stay.title} on the map`}><MapPin size={14} /> Map</a>}

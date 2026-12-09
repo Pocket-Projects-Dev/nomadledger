@@ -17,6 +17,11 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 - Shared cards: everyone tops up one card, spends come out of it, and balances still work out
 - Quick add in one line, statement import, split by items, close-the-trip settle-up board, Trip Wrapped
 - Your own backup file, and a free keep-alive so the database never pauses mid-trip
+- Friends add expenses from their page (offline too); you review and add them in one tap, so balances only change when you say so
+- Scan a receipt or a GPay / PhonePe / Paytm screenshot to fill in an expense (Google Vision; never saves by itself)
+- Drop ETAs, e-tickets, Airbnb confirmations and the insurance policy, even stapled in one PDF: the app splits and files them per person
+- "Show the driver": a stay's address big in Sinhala and Tamil, with Call host and Google Maps, offline on friends' pages
+- 👍 votes on ideas, a daily spend check-in in the evening, and a shareable trip recap
 
 **To deploy, follow [SETUP_GUIDE.md](SETUP_GUIDE.md).** No terminal needed.
 
@@ -30,6 +35,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | `src/lib/sync` | Outbox rules, sync engine, shared contract |
 | `src/lib/local` | The on-device database and every write the app makes |
 | `src/app/api/sync` | The server end of sync |
+| `src/lib/scan`, `src/lib/docs`, `src/lib/google` | v14: receipt reader, document classifier (pure, tested) and the Google Vision/Translate calls (server only) |
 | `src/lib/share` | Friends' sign-in (date of birth, sign-in keys, personal links) and share messages |
 | `src/app/g/[token]` | The page friends see: balances, pay by UPI, and the trip plan |
 | `src/components` | Screens |

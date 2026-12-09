@@ -13,6 +13,9 @@ import { Avatar, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 import { AreaRouteLink, FileRow, MapPreview, NoteText, OnlyBadge, StayView, TickButton, TodayCard, TripCalendarButton, chip, useOnline } from "./PlanBits";
 import { saveTextFile } from "@/lib/share/device";
 import { PinMap, PlanSearch } from "./PlanTools";
+import { VoteButton, useOwnerVotes } from "./V14Bits";
+import { DropDocsSheet } from "./DropDocs";
+import { sortByVotes } from "@/lib/plan/votes";
 import { distanceKm } from "@/lib/plan/geo";
 import type { PlaceResult } from "@/lib/plan/places";
 
@@ -59,6 +62,9 @@ export function PlanPanel({ trip, members, items, checks }: {
   const ticked = (itemId: string, memberId: string) => checks.some((c) => c.itemId === itemId && c.memberId === memberId && c.checked);
   const doneBy = (itemId: string) => checks.filter((c) => c.itemId === itemId && c.checked).map((c) => c.memberId);
   const nameOf = (id: string) => (members.find((m) => m.id === id)?.isOwner ? "You" : members.find((m) => m.id === id)?.displayName ?? "Someone");
+  const firstOf = (id: string) => (members.find((m) => m.id === id)?.isOwner ? "You" : members.find((m) => m.id === id)?.displayName.split(/\s+/)[0] ?? "Someone");
+  const { votes, toggle: toggleVote } = useOwnerVotes(trip.id, me?.id ?? null, online);
+  const [dropping, setDropping] = useState(false);
   const memberIds = members.map((m) => m.id);
   const withFiles = live.filter((i) => i.filePath);
   const hrefs = withFiles.map((i) => fileHref(i, via));
@@ -165,7 +171,7 @@ export function PlanPanel({ trip, members, items, checks }: {
                 {b.note ? <NoteText text={b.note} className="mt-2 text-[14px] text-muted" /> : null}
 
                 {stay ? (
-                  <StayView stay={stay} base={b} tripName={trip.name} onEdit={() => setDraft(stay)} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} />
+                  <StayView stay={stay} base={b} tripName={trip.name} translateUrl="/api/translate" onEdit={() => setDraft(stay)} fileHref={stay.filePath ? href(stay) : null} downloadHref={stay.filePath ? href(stay, true) : null} />
                 ) : (
                   <button className="mt-3 flex w-full items-center gap-2 rounded-xl border border-dashed border-line px-3 py-2.5 text-[14px] text-brand"
                     onClick={() => setDraft({ kind: "stay", parentId: b.id, startsOn: b.startsOn, endsOn: b.endsOn })}>
@@ -198,9 +204,10 @@ export function PlanPanel({ trip, members, items, checks }: {
           <section className="card p-4" aria-label="Ideas">
             <p className="display flex items-center gap-2 text-[17px] font-bold"><Lightbulb size={17} className="text-[var(--accent)]" /> Ideas</p>
             <ul className="mt-2">
-              {ideas.map((p) => (
+              {sortByVotes(ideas, votes).map((p) => (
                 <PlaceRow key={p.id} item={p} done={doneBy(p.id).length > 0} by={doneBy(p.id).map(nameOf)} addedBy={p.addedBy ? nameOf(p.addedBy) : null}
-                  onToggle={() => toggleGroup(p)} onEdit={() => setDraft(p)} />
+                  onToggle={() => toggleGroup(p)} onEdit={() => setDraft(p)}
+                  extra={<VoteButton title={p.title} voters={votes[p.id] ?? []} mine={!!me && (votes[p.id] ?? []).includes(me.id)} nameOf={firstOf} onToggle={() => void toggleVote(p.id)} />} />
               ))}
             </ul>
             <QuickAddRow placeholder="Add an idea" onAdd={(title) => savePlanItem({ tripId: trip.id, kind: "idea", title })} />
@@ -278,6 +285,8 @@ export function PlanPanel({ trip, members, items, checks }: {
               {d.url ? <a className="btn btn-quiet mt-3 w-full" href={d.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> Open link</a> : null}
             </section>
           ))}
+          <button className="btn btn-primary w-full" disabled={!online} onClick={() => setDropping(true)}><Upload size={16} /> Drop documents{online ? "" : " (needs signal)"}</button>
+          <DropDocsSheet open={dropping} onClose={() => setDropping(false)} trip={trip} members={members} items={live} />
           <div className="grid grid-cols-2 gap-2">
             <button className="btn btn-quiet" onClick={() => setDraft({ kind: "doc" })}><FilePlus2 size={16} /> Add a document</button>
             <button className="btn btn-quiet" onClick={() => setPersonal(true)}><Users size={16} /> Personal files</button>
@@ -290,7 +299,7 @@ export function PlanPanel({ trip, members, items, checks }: {
               <p className="display text-[17px] font-bold">Where we&apos;re staying</p>
               {route ? <a className="mt-1 inline-flex items-center gap-1.5 text-[14px] font-semibold text-brand" href={route} target="_blank" rel="noreferrer"><Route size={15} /> Route through all stays</a> : null}
               {bases.map((b) => stayOf(b.id)).map((s, i) => s ? (
-                <StayView key={s.id} stay={s} base={bases[i]} showBase defaultOpen onEdit={() => setDraft(s)}
+                <StayView key={s.id} stay={s} base={bases[i]} showBase defaultOpen translateUrl="/api/translate" onEdit={() => setDraft(s)}
                   fileHref={s.filePath ? href(s) : null} downloadHref={s.filePath ? href(s, true) : null} />
               ) : null)}
             </section>
@@ -315,8 +324,8 @@ export function PlanPanel({ trip, members, items, checks }: {
   );
 }
 
-function PlaceRow({ item, done, by, addedBy, onToggle, onEdit }: {
-  item: LocalPlanItem; done: boolean; by: string[]; addedBy: string | null; onToggle: () => void; onEdit: () => void;
+function PlaceRow({ item, done, by, addedBy, onToggle, onEdit, extra }: {
+  item: LocalPlanItem; done: boolean; by: string[]; addedBy: string | null; onToggle: () => void; onEdit: () => void; extra?: React.ReactNode;
 }) {
   const pin = pinOf(item);
   return (
@@ -328,6 +337,7 @@ function PlaceRow({ item, done, by, addedBy, onToggle, onEdit }: {
           <span className="block text-[12px] text-muted">{[item.note, addedBy ? `added by ${addedBy}` : null, done && by.length ? `ticked by ${by.join(", ")}` : null].filter(Boolean).join(" · ")}</span>
         ) : null}
       </button>
+      {extra}
       <a className="grid size-9 shrink-0 place-items-center rounded-lg text-muted" href={item.url ?? (pin ? `https://www.google.com/maps/search/?api=1&query=${pin.lat}%2C${pin.lng}` : mapsLink(item.title, item.area))} target="_blank" rel="noreferrer" aria-label={`${item.title} on the map`}>
         {item.url ? <ExternalLink size={15} /> : <MapPin size={15} />}
       </a>

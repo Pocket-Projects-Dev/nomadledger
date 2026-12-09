@@ -24,6 +24,11 @@ import { ImportSheet } from "./ImportSheet";
 import { SummarySheet } from "./SummarySheet";
 import { CATEGORIES, categoryOf } from "./categories";
 import { navigate } from "./nav";
+import { CheckinCard, RecapSheet } from "./V14Bits";
+import { FriendRequestsBanner } from "./FriendRequests";
+import { daySummaries } from "@/lib/checkin";
+import { recap } from "@/lib/recap";
+import { Sparkles } from "lucide-react";
 
 type Tab = "expenses" | "plan" | "balances" | "insights" | "people";
 
@@ -54,7 +59,7 @@ export function TripView({ tripId }: { tripId: string }) {
   const [tab, setTab] = useState<Tab>(() => (typeof window !== "undefined" && /^#\/?trip\/[^/]+\/(plan|docs)/.test(window.location.hash) ? "plan" : "expenses"));
   const [editing, setEditing] = useState<LocalExpense | null | undefined>(undefined); // undefined = closed, null = new
   const [editTrip, setEditTrip] = useState(false);
-  const [sheet, setSheet] = useState<null | "menu" | "close" | "import" | "wrapped">(null);
+  const [sheet, setSheet] = useState<null | "menu" | "close" | "import" | "wrapped" | "recap">(null);
   const [celebrate, setCelebrate] = useState(false);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState<string | null>(null);
@@ -62,6 +67,8 @@ export function TripView({ tripId }: { tripId: string }) {
   const searchRef = useRef<HTMLInputElement>(null);
 
   const members = useMemo(() => (data?.members ?? []).filter((m) => !m.deleted), [data]);
+  const days = useMemo(() => daySummaries(data?.expenses ?? []), [data?.expenses]);
+  const tripRecap = useMemo(() => (data?.trip ? recap(data.trip, data.members, data.expenses, data.planItems, data.planChecks, todayLocal()) : null), [data]);
   const summary = useMemo(() => {
     if (!data?.trip) return null;
     return summarise(data.trip, data.members, data.expenses, data.settlements, topupTransfers(data.topups, data.wallets));
@@ -194,6 +201,8 @@ export function TripView({ tripId }: { tripId: string }) {
               </ol>
             </section>
           ) : null}
+          {!trip.closedAt ? <CheckinCard days={days} currency={trip.baseCurrency} /> : null}
+          <FriendRequestsBanner trip={trip} members={members} allMembers={data.members} wallets={liveWallets} topups={data.topups} expenses={data.expenses} lastExpense={live[0] ?? null} online={online} />
           {liveWallets.filter((w) => data.topups.some((t) => !t.deleted && t.walletId === w.id)).map((w) => {
             const st = walletState(w, data.topups, data.expenses, trip.baseCurrency);
             return (
@@ -271,7 +280,13 @@ export function TripView({ tripId }: { tripId: string }) {
           <BalancesPanel trip={trip} members={members} allMembers={data.members} settlements={data.settlements} claims={toConfirm} summary={s} />
         </div>
       ) : tab === "insights" ? (
+        <>
+        <button className="mb-4 flex w-full items-center gap-3 rounded-xl border border-line bg-card p-3 text-left" onClick={() => setSheet("recap")}>
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-brand"><Sparkles size={18} /></span>
+          <span className="min-w-0 flex-1"><span className="block font-semibold">Trip recap</span><span className="block text-[13px] text-muted">Totals, biggest spend, places ticked off. Share it as a picture.</span></span>
+        </button>
         <InsightsPanel trip={trip} members={data.members} expenses={data.expenses} settlements={data.settlements} wallets={data.wallets} topups={data.topups} summary={s} onEditTrip={() => setEditTrip(true)} />
+        </>
       ) : (
         <PeoplePanel trip={trip} members={members} balances={s.balances} pending={data.pending} />
       )}
@@ -313,6 +328,7 @@ export function TripView({ tripId }: { tripId: string }) {
       </Sheet>
       <CloseTripSheet open={sheet === "close"} onClose={() => setSheet(null)} trip={trip} members={members} wallets={data.wallets} topups={data.topups} expenses={data.expenses} summary={s} />
       <ImportSheet open={sheet === "import"} onClose={() => setSheet(null)} trip={trip} members={members} wallets={liveWallets} topups={data.topups} expenses={data.expenses} />
+      {tripRecap ? <RecapSheet open={sheet === "recap"} onClose={() => setSheet(null)} recap={tripRecap} tripName={`${trip.emoji} ${trip.name}`.trim()} currency={trip.baseCurrency} /> : null}
       <SummarySheet open={sheet === "wrapped"} onClose={() => setSheet(null)} trip={trip} members={data.members} expenses={data.expenses} summary={s} />
     </main>
   );
