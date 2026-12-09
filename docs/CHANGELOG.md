@@ -1,5 +1,11 @@
 # Changelog
 
+## v14.2 · 9 Dec 2026 · Google's own words on a refused key
+
+**Run first:** nothing. **Files to delete by hand:** none. **Vercel:** nothing new.
+
+- When Google refuses with 401/403 (a key or project problem), the message also carries Google's own sentence, shortened, with anything that looks like a key blanked. 400s still show only the code, because their wording can repeat parts of the request. Same line in Vercel → Logs.
+
 ## v14.1 · 9 Dec 2026 · Google errors say exactly what to fix
 
 **Run first:** nothing (no SQL). **Files to delete by hand:** none. **Vercel:** nothing new.

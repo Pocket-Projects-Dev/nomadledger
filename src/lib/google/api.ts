@@ -45,6 +45,13 @@ export function reasonOf(json: Record<string, unknown>): string {
   return /^[A-Z_]{3,60}$/.test(r) ? r : "";
 }
 
+/** Google's error sentence, short, with API keys and tokens blanked. */
+function googleSaid(json: Record<string, unknown>): string {
+  const m = (json.error as { message?: unknown } | undefined)?.message;
+  if (typeof m !== "string") return "";
+  return m.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[key]").replace(/ya29\.[0-9A-Za-z_.-]+/g, "[token]").replace(/\s+/g, " ").trim().slice(0, 300);
+}
+
 async function call(base: string, path: string, body: unknown, timeoutMs = 25_000): Promise<Record<string, unknown>> {
   const key = googleKey();
   if (!key) throw new GoogleError("Google isn't set up: add GOOGLE_CLOUD_API_KEY in Vercel.", 503, "nokey");
@@ -66,11 +73,14 @@ async function call(base: string, path: string, body: unknown, timeoutMs = 25_00
     // code is shown and logged, never Google's message, which can repeat parts of the request.
     const api = base === VISION ? "Cloud Vision API" : "Cloud Translation API";
     const reason = reasonOf(json);
-    console.error(`[google] ${api} answered ${res.status}${reason ? ` ${reason}` : ""}`);
+    // On 401/403 Google's own sentence is about the key or project (never the image), and it's the fastest way
+    // to the real cause. It's shown to the signed-in owner and logged, with anything key-shaped blanked out.
+    const said = res.status === 401 || res.status === 403 ? googleSaid(json) : "";
+    console.error(`[google] ${api} answered ${res.status}${reason ? ` ${reason}` : ""}${said ? `: ${said}` : ""}`);
     if (res.status === 429) throw new GoogleError("Google's free limit is used up for now. Try again later.", 429, "quota");
     if (res.status === 400 || res.status === 401 || res.status === 403) {
       const hint = (HINTS[reason] ?? "Google refused the request to {api}.").replace(/\{api\}/g, api);
-      throw new GoogleError(`${hint} (Google said ${res.status}${reason ? ` ${reason}` : ""})`, 502, "refused");
+      throw new GoogleError(`${hint} (Google said ${res.status}${reason ? ` ${reason}` : ""}${said ? `: ${said}` : ""})`, 502, "refused");
     }
     throw new GoogleError(`Google had a problem (${res.status}). Try again.`, 502, "down");
   }
