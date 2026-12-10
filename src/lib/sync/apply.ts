@@ -12,8 +12,12 @@ export type TripInfo = {
 
 /** What the server needs from the database. The route wires these to Supabase; tests use fakes. */
 export type ApplyDeps = {
-  /** Trip and its member ids as the signed-in owner sees them. null = not visible (yet). */
-  loadTrip(tripId: string): Promise<{ trip: TripInfo | null; error: DbErrorLike }>;
+  /**
+   * Trip and its member ids as the signed-in owner sees them. null = not visible (yet).
+   * noAccess: the trip exists but this account can't see it (e.g. removed as organiser), so
+   * waiting won't help.
+   */
+  loadTrip(tripId: string): Promise<{ trip: TripInfo | null; error: DbErrorLike; noAccess?: boolean }>;
   applyOp(op: Record<string, unknown>, entries: Array<{ memberId: string; amount: string }>): Promise<{
     data: unknown;
     error: DbErrorLike;
@@ -31,12 +35,13 @@ const tripIdOf = (op: Op): string | null => (op.entity === "trip" ? op.entityId 
  */
 export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<PushResponse> {
   const results: OpResult[] = [];
-  const tripCache = new Map<string, TripInfo | null>();
+  const tripCache = new Map<string, { trip: TripInfo | null; noAccess?: boolean }>();
 
-  const loadTrip = async (tripId: string): Promise<{ trip: TripInfo | null; error: DbErrorLike }> => {
-    if (tripCache.has(tripId)) return { trip: tripCache.get(tripId)!, error: null };
+  const loadTrip = async (tripId: string): Promise<{ trip: TripInfo | null; error: DbErrorLike; noAccess?: boolean }> => {
+    const hit = tripCache.get(tripId);
+    if (hit) return { ...hit, error: null };
     const res = await deps.loadTrip(tripId);
-    if (!res.error) tripCache.set(tripId, res.trip);
+    if (!res.error) tripCache.set(tripId, { trip: res.trip, noAccess: res.noAccess });
     return res;
   };
 
@@ -54,11 +59,15 @@ export async function applyOps(rawOps: unknown[], deps: ApplyDeps): Promise<Push
     // Everything except a trip needs its trip on the server first.
     if (op.entity !== "trip") {
       const tripId = tripIdOf(op)!;
-      const { trip, error } = await loadTrip(tripId);
+      const { trip, error, noAccess } = await loadTrip(tripId);
       if (error) {
         const v = classifyDbError(error);
         if (v.kind === "halt") return { results, halted: { reason: v.message, kind: v.reason } };
         results.push({ opId: op.opId, status: "retry", error: v.message });
+        continue;
+      }
+      if (!trip && noAccess) {
+        results.push({ opId: op.opId, status: "rejected", error: "You no longer have access to this trip." });
         continue;
       }
       if (!trip) {

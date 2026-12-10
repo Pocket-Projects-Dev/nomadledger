@@ -2,8 +2,8 @@
 import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Plus } from "lucide-react";
-import { getDb } from "@/lib/local/db";
-import { createTrip, getProfile } from "@/lib/local/repo";
+import { getDb, getMeta } from "@/lib/local/db";
+import { createTrip, getProfile, saveProfile } from "@/lib/local/repo";
 import { summarise } from "@/lib/ledger/summary";
 import { topupTransfers } from "@/lib/ledger/wallets";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
@@ -109,18 +109,25 @@ function NewTripSheet({ open, onClose }: { open: boolean; onClose: () => void })
   const [budget, setBudget] = useState("");
   const [busy, submit] = useSubmit();
   const profile = useLiveQuery(() => getProfile(), []);
+  const session = useLiveQuery(() => getMeta<{ email?: string }>("session"), []);
   const base = currency ?? profile?.homeCurrency ?? "INR";
+  // v16: friends see your name on the trip. If it's still the email-style default, ask for it here.
+  const emailName = (session?.email ?? "").split("@")[0];
+  const askName = !!profile && (!profile.displayName || profile.displayName === emailName);
+  const [myName, setMyName] = useState<string | null>(null);
+  const nameToUse = (myName ?? profile?.displayName ?? "").trim();
 
   const budgetMinor = budget.trim() ? parseAmount(budget, base) : null;
   const budgetOk = !budget.trim() || (budgetMinor !== null && budgetMinor > 0n);
 
   const create = () => submit(async () => {
+    if (askName && profile && nameToUse && nameToUse !== profile.displayName) await saveProfile({ ...profile, displayName: nameToUse.slice(0, 60) });
     const id = await createTrip({
       name, emoji, baseCurrency: base, startDate: start || null, endDate: end && (!start || end >= start) ? end : null,
       budget: budgetMinor && budgetMinor > 0n ? budgetMinor.toString() : null,
     });
     haptic(15);
-    setName(""); setStart(""); setEnd(""); setCurrency(null); setBudget(""); setEmoji(EMOJIS[0]);
+    setName(""); setStart(""); setEnd(""); setCurrency(null); setBudget(""); setEmoji(EMOJIS[0]); setMyName(null);
     onClose();
     navigate(`/trip/${id}`);
   });
@@ -130,10 +137,17 @@ function NewTripSheet({ open, onClose }: { open: boolean; onClose: () => void })
       open={open}
       onClose={onClose}
       title="New trip"
-      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !budgetOk || busy} onClick={() => void create()}>Create trip</button>}
+      footer={<button className="btn btn-primary w-full" disabled={!name.trim() || !budgetOk || busy || (askName && !nameToUse)} onClick={() => void create()}>Create trip</button>}
     >
       <label className="label" htmlFor="trip-name">Trip name</label>
       <input id="trip-name" className="field" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Goa, December" />
+      {askName ? (
+        <>
+          <label className="label mt-4" htmlFor="trip-myname">Your name</label>
+          <input id="trip-myname" className="field" maxLength={60} value={myName ?? profile?.displayName ?? ""} onChange={(e) => setMyName(e.target.value)} placeholder="What friends call you" />
+          <p className="mt-1 text-[13px] text-muted">Friends see this on the trip and their page. Change it any time in Settings.</p>
+        </>
+      ) : null}
       <p className="label mt-4">Icon</p>
       <div className="flex flex-wrap gap-2">
         {EMOJIS.map((e) => (

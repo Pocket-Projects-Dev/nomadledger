@@ -68,7 +68,11 @@ export function classifyDbError(err: DbErrorLike): Verdict {
 function friendlyReject(code: string, message: string): string {
   if (code === "23514") return "The numbers didn't add up, so the server refused it. Edit and save it again.";
   if (code === "23505") return "Something with the same id already exists on the server.";
-  if (code === "42501") return "Not allowed: this trip belongs to a different account.";
+  if (code === "42501") {
+    // v15 guards (migration 015) say exactly what only the owner may do; show that.
+    if (/^(Only the trip's owner|A trip's owner)/.test(message)) return `${message}.`;
+    return "Not allowed: this trip belongs to a different account.";
+  }
   if (code.startsWith("22")) return "The server couldn't read one of the values. Edit and save it again.";
   return message || "The server refused this change.";
 }

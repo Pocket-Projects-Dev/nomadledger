@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getServerSupabase, requireUser } from "@/lib/supabase/server";
 import { PushBodySchema } from "@/lib/sync/schema";
 import { applyOps, type TripInfo } from "@/lib/sync/apply";
+import { getAdminSupabase } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,14 @@ export async function POST(req: NextRequest) {
     async loadTrip(tripId) {
       const { data: trip, error } = await supabase.from("trips").select("base_currency").eq("id", tripId).maybeSingle();
       if (error) return { trip: null, error };
-      if (!trip) return { trip: null, error: null };
+      if (!trip) {
+        // Exists but hidden from this account (removed as organiser, or someone else's): refuse
+        // rather than wait forever. Not there at all: its trip change hasn't arrived yet.
+        const admin = getAdminSupabase();
+        if (!admin) return { trip: null, error: null };
+        const { data: exists, error: aErr } = await admin.from("trips").select("id").eq("id", tripId).maybeSingle();
+        return { trip: null, error: null, noAccess: !aErr && !!exists };
+      }
       const [{ data: members, error: mErr }, { data: wallets, error: wErr }] = await Promise.all([
         supabase.from("members").select("id").eq("trip_id", tripId),
         supabase.from("wallets").select("*").eq("trip_id", tripId),

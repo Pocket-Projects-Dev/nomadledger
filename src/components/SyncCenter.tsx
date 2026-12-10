@@ -52,7 +52,11 @@ export function SyncPill() {
   else if (engine.status === "syncing") { text = counts.pending ? `Syncing ${counts.pending}` : "Syncing"; color = "var(--accent)"; }
   else if (counts.pending > 0 && engine.waiting > 0) { text = `${counts.pending} waiting`; color = "var(--accent)"; }
   else if (counts.pending > 0) { text = `Syncing ${counts.pending}`; color = "var(--accent)"; }
-  else if (engine.notice) { text = "Synced · check setup"; color = "var(--owe)"; }
+  else if (engine.notice) {
+    // Setup warnings (database behind) vs. a note for you (e.g. no longer an organiser).
+    text = /^Your database is on version/.test(engine.notice) ? "Synced · check setup" : "Synced · 1 note";
+    color = "var(--owe)";
+  }
   else { text = `Synced · ${ago(engine.lastSyncedAt)}`; color = "var(--owed)"; }
 
   return (

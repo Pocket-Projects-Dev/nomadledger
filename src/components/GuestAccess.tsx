@@ -25,6 +25,14 @@ function useAccess(tripId: string, online: boolean) {
     } catch { /* offline */ }
   }, [tripId]);
   useEffect(() => { void load(); }, [load, online]);
+  // v16: keep "N signed in" current while People is open: on return to the app and every 30 s.
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === "visible" && navigator.onLine) void load(); };
+    const t = window.setInterval(again, 30_000);
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
+    return () => { window.clearInterval(t); document.removeEventListener("visibilitychange", again); window.removeEventListener("focus", again); };
+  }, [load]);
   return { state, setState, load };
 }
 

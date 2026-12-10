@@ -1,5 +1,16 @@
 # Changelog
 
+## v16 · 10 Dec 2026 · Fixes from the live test
+
+**Run first:** nothing. No new SQL (001–015 unchanged). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.
+
+- Someone removed as organiser now sees "You're no longer an organiser" on the trip, instead of "Trip not found. It may have been deleted on another device". The sync pill reads "Synced · 1 note" for notes like this; "check setup" is kept for database warnings.
+- Security headers on every page and API: no framing by other sites, nosniff, a referrer policy (personal links don't leak to other sites), HTTPS-only and a permissions policy. The content policy only covers framing, so maps, the service worker and Google calls are unaffected.
+- Owner-only refusals (deleting the trip, the link, the owner) say what only the owner can do, instead of "belongs to a different account".
+- New trip: if your name is still the one taken from your email, the sheet asks "Your name" (friends see it) and saves it to Settings.
+- People → Friends' sign-in: "N signed in" refreshes when you come back to the app and every 30 seconds while it's open.
+- A change for a trip you no longer have access to is refused straight away ("You no longer have access to this trip.") instead of waiting. A change whose trip simply hasn't synced yet still waits, as before.
+
 ## v15 · 9 Dec 2026 · Organisers (F8): someone else runs the trip with you
 
 **Run first:** nothing is required. v15 runs exactly like v14.2 on a version-14 database.

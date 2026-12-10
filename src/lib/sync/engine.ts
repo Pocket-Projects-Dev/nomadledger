@@ -319,7 +319,7 @@ class SyncEngine {
     const names = lost.map((t) => t.name).join(", ");
     const notice = `You're no longer an organiser of ${names}, so it's gone from this phone.${unsent > 0 ? ` ${unsent} change(s) not yet sent for it were discarded.` : ""}`;
     // Kept for a day so it's still there after the app is reopened.
-    await db.meta.put({ key: "lostNotice", value: { text: notice, at: Date.now() } });
+    await db.meta.put({ key: "lostNotice", value: { text: notice, at: Date.now(), tripIds: lost.map((t) => t.id) } });
     this.set({ notice });
   }
 }
