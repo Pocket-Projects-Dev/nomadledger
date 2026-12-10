@@ -41,7 +41,7 @@ const isTyping = (t: EventTarget | null) => {
 
 export function TripView({ tripId }: { tripId: string }) {
   const account = useAccount();
-  const lostNotice = useLiveQuery(async () => (await getDb().meta.get("lostNotice"))?.value as { text: string; at: number; tripIds?: string[] } | undefined, []);
+  const lostNotice = useLiveQuery(async () => (await getDb().meta.get("lostNotice"))?.value as { text: string; at: number; tripIds?: string[]; kind?: "removed" | "deleted" } | undefined, []);
   const raw = useLiveQuery(async () => {
     const db = getDb();
     const [trip, members, expenses, settlements, pendingKeys, claims, wallets, topups, planItems, planChecks] = await Promise.all([
@@ -123,7 +123,7 @@ export function TripView({ tripId }: { tripId: string }) {
     // Removed as organiser (v15): say so, instead of "deleted on another device".
     const lost = lostNotice && lostNotice.tripIds?.includes(tripId) && Date.now() - lostNotice.at < 86_400_000 ? lostNotice : null;
     return lost
-      ? <Empty title="You're no longer an organiser" body={lost.text} action={<button className="btn btn-quiet" onClick={() => navigate("/")}>Back to trips</button>} />
+      ? <Empty title={lost.kind === "deleted" ? "This trip was deleted" : "You're no longer an organiser"} body={lost.text} action={<button className="btn btn-quiet" onClick={() => navigate("/")}>Back to trips</button>} />
       : <Empty title="Trip not found" body="It may have been deleted on another device." action={<button className="btn btn-quiet" onClick={() => navigate("/")}>Back to trips</button>} />;
   }
   const trip = data.trip;

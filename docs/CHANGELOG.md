@@ -1,5 +1,9 @@
 # Changelog
 
+## v16.1 · 10 Dec 2026 · Trips deleted on the server leave phones
+
+- A trip the server no longer has (for example, removed straight from Supabase) now leaves every phone at its next sync, with a note ("… no longer exists on the server"). Before, it stayed on the phone, and editing it could have recreated it on the server. Trips made on the phone and not yet synced are never touched. Needs migration 015 (per-trip sync); on schema 14 nothing changes.
+
 ## v16 · 10 Dec 2026 · Fixes from the live test
 
 **Run first:** nothing. No new SQL (001–015 unchanged). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.

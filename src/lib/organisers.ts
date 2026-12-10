@@ -44,3 +44,20 @@ export function organisedBy(ownerName: string, others: string[], includesYou: bo
 export function organiserFromRow(r: { trip_id: string; member_id: string; user_id: string; added_at: string }): Organiser {
   return { tripId: String(r.trip_id), memberId: String(r.member_id), userId: String(r.user_id), addedAt: String(r.added_at) };
 }
+
+/**
+ * Trips on this phone that the server no longer has for this account (v16.1):
+ * "removed": someone else's trip you no longer organise; "deleted": a trip the server had
+ * confirmed (version > 0) that is gone, e.g. deleted in Supabase. Trips made here and never
+ * synced (version 0) are kept: they're still on their way up.
+ */
+export function lostTrips<T extends { id: string; ownerId?: string; version: number }>(trips: T[], visible: string[], userId: string): Array<{ trip: T; why: "removed" | "deleted" }> {
+  const seen = new Set(visible);
+  const out: Array<{ trip: T; why: "removed" | "deleted" }> = [];
+  for (const t of trips) {
+    if (seen.has(t.id)) continue;
+    if (t.ownerId && t.ownerId !== userId) out.push({ trip: t, why: "removed" });
+    else if (t.version > 0) out.push({ trip: t, why: "deleted" });
+  }
+  return out;
+}

@@ -8,7 +8,7 @@ import { getBrowserSupabase } from "../supabase/client";
 import { afterApplied, backoffDelay, isTransientError } from "./outbox";
 import type { PullResponse, PushResponse } from "./schema";
 import { encodeCursors, seedTripCursors, type CursorMap } from "./cursors";
-import { organiserFromRow } from "../organisers";
+import { lostTrips, organiserFromRow } from "../organisers";
 import { REQUIRED_MIGRATION_FILE, REQUIRED_SCHEMA_VERSION } from "./version";
 
 export type SyncStatus = "idle" | "syncing" | "offline" | "error" | "signed_out";
@@ -302,9 +302,9 @@ class SyncEngine {
     const db = getDb();
     const session = await getMeta<{ userId: string }>("session");
     if (!session?.userId) return;
-    const seen = new Set(visible);
-    const lost = (await db.trips.toArray()).filter((t) => t.ownerId && t.ownerId !== session.userId && !seen.has(t.id));
-    if (lost.length === 0) return;
+    const found = lostTrips(await db.trips.toArray(), visible, session.userId);
+    if (found.length === 0) return;
+    const lost = found.map((f) => f.trip);
     let unsent = 0;
     for (const t of lost) {
       const ids = (await db.outbox.where("tripId").equals(t.id).primaryKeys()) as string[];
@@ -316,10 +316,16 @@ class SyncEngine {
       }
       await db.trips.delete(t.id);
     }
-    const names = lost.map((t) => t.name).join(", ");
-    const notice = `You're no longer an organiser of ${names}, so it's gone from this phone.${unsent > 0 ? ` ${unsent} change(s) not yet sent for it were discarded.` : ""}`;
+    const removed = found.filter((f) => f.why === "removed").map((f) => f.trip.name);
+    const deleted = found.filter((f) => f.why === "deleted").map((f) => f.trip.name);
+    const parts = [
+      removed.length ? `You're no longer an organiser of ${removed.join(", ")}, so it's gone from this phone.` : "",
+      deleted.length ? `${deleted.join(", ")} no longer exists on the server, so it's gone from this phone.` : "",
+      unsent > 0 ? `${unsent} change(s) not yet sent for it were discarded.` : "",
+    ];
+    const notice = parts.filter(Boolean).join(" ");
     // Kept for a day so it's still there after the app is reopened.
-    await db.meta.put({ key: "lostNotice", value: { text: notice, at: Date.now(), tripIds: lost.map((t) => t.id) } });
+    await db.meta.put({ key: "lostNotice", value: { text: notice, at: Date.now(), tripIds: lost.map((t) => t.id), kind: removed.length ? "removed" : "deleted" } });
     this.set({ notice });
   }
 }

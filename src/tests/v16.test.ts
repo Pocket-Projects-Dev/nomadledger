@@ -44,3 +44,19 @@ test("other permission errors keep the v14 wording", () => {
   const v = classifyDbError({ code: "42501", message: "new row violates row-level security policy" });
   assert.equal(v.kind === "reject" && v.message, "Not allowed: this trip belongs to a different account.");
 });
+
+import { lostTrips } from "../lib/organisers.ts";
+test("lostTrips: which trips leave the phone (v16.1)", () => {
+  const me = "u-me", other = "u-k";
+  const trips = [
+    { id: "own-live", ownerId: me, version: 3 },          // visible: stays
+    { id: "own-gone", ownerId: me, version: 3 },          // deleted in Supabase: goes
+    { id: "v14-gone", version: 2 },                       // pulled under v14 (no ownerId), gone: goes
+    { id: "made-here", version: 0 },                      // never synced: stays
+    { id: "organised", ownerId: other, version: 5 },      // no longer organiser: goes
+    { id: "organised-live", ownerId: other, version: 5 }, // still organiser: stays
+  ];
+  const r = lostTrips(trips, ["own-live", "organised-live"], me);
+  assert.deepEqual(r.map((x) => [x.trip.id, x.why]), [["own-gone", "deleted"], ["v14-gone", "deleted"], ["organised", "removed"]]);
+  assert.deepEqual(lostTrips(trips, trips.map((t) => t.id), me), []);
+});
