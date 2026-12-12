@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoupleSpaceView, useAccountCouples } from "./Couples";
+import { useTripRole } from "./TripRole";
 import { isRealOwner } from "./TripRole";
 import { Search as SearchIcon, BedDouble, CloudDownload, ExternalLink, FileText, FilePlus2, Lightbulb, MapPin, Paperclip, Pencil, Plus, Route, Upload, Users, X } from "lucide-react";
 import { importPlan, restorePlanItems, savePlanItem, setPlanCheck, setPlanItemDeleted, setPlanItemDone, todayLocal } from "@/lib/local/repo";
@@ -20,7 +22,7 @@ import { sortByVotes } from "@/lib/plan/votes";
 import { distanceKm } from "@/lib/plan/geo";
 import type { PlaceResult } from "@/lib/plan/places";
 
-type View = "itinerary" | "packing" | "docs" | "map";
+type View = "itinerary" | "packing" | "docs" | "map" | "us";
 type Draft = Partial<LocalPlanItem> & { kind: LocalPlanItem["kind"] };
 type Via = { token: string; memberId: string; key: string } | null;
 
@@ -57,6 +59,11 @@ export function PlanPanel({ trip, members, items, checks }: {
   const fileRef = useRef<HTMLInputElement>(null);
   const online = useOnline();
   const me = members.find((m) => m.isOwner);
+  // v17: your couple's private space (migration 016), as your person on the trip.
+  const role = useTripRole();
+  const couple = useAccountCouples(trip.id, role.meId, role.f8);
+  const coupleSpace = couple.data?.enabled ? couple.data.space : null;
+  const partnerName = coupleSpace?.partnerId ? members.find((m) => m.id === coupleSpace.partnerId)?.displayName ?? "Your partner" : "";
   const keys = usePersonalKeys(trip.id, trip.shareToken, members.map((m) => m.id));
   const via: Via = trip.shareToken && me && keys?.[me.id] ? { token: trip.shareToken, memberId: me.id, key: keys[me.id] } : null;
   const live = useMemo(() => items.filter((i) => !i.deleted).sort((a, b) => a.position - b.position), [items]);
@@ -147,10 +154,12 @@ export function PlanPanel({ trip, members, items, checks }: {
         <SearchIcon size={17} /> Search the trip or find a place
       </button>
       <Segmented<View> label="Plan sections" value={view} onChange={setView}
-        options={[{ value: "itinerary", label: "Itinerary" }, { value: "packing", label: "Packing" }, { value: "docs", label: "Docs" }, { value: "map", label: "Map" }]} />
+        options={[{ value: "itinerary", label: "Itinerary" }, { value: "packing", label: "Packing" }, { value: "docs", label: "Docs" }, { value: "map", label: "Map" }, ...(coupleSpace ? [{ value: "us" as const, label: "Us" }] : [])]} />
       {fileInput}
 
-      {view === "itinerary" ? (
+      {view === "us" && coupleSpace ? (
+        <CoupleSpaceView title={`${partnerName} & you`} space={coupleSpace} offline={couple.data?.offline} send={couple.send} onSpace={couple.setSpace} />
+      ) : view === "itinerary" ? (
         <>
           {route ? <a className="btn btn-quiet w-full" href={route} target="_blank" rel="noreferrer"><Route size={16} /> The whole route in Google Maps</a> : null}
           <TripCalendarButton tripName={trip.name} stops={bases} stayOf={stayOf} save={saveTextFile} />
@@ -635,6 +644,7 @@ function PackSheet({ item, onClose, trip, members, checks }: { item: LocalPlanIt
 
 function ImportSheet({ plan, onClose, trip, members, items }: { plan: PlanFile | null; onClose: () => void; trip: LocalTrip; members: LocalMember[]; items: LocalPlanItem[] }) {
   const [addPeople, setAddPeople] = useState(true);
+  const [replace, setReplace] = useState(false);
   const [busy, submit] = useSubmit();
   // The file's "you" is the trip's owner (repo.importPlan matches it the same way).
   const realMembers = useMemo(() => members.map((m) => ({ ...m, isOwner: isRealOwner(m) })), [members]);
@@ -651,13 +661,13 @@ function ImportSheet({ plan, onClose, trip, members, items }: { plan: PlanFile |
   const pins = plan.itinerary.filter((b) => b.stay?.pin).length;
   const updating = items.some((i) => !i.deleted);
   const run = () => submit(async () => {
-    const r = await importPlan(trip.id, plan, addPeople);
-    toast([r.added ? `Added ${r.added} to the plan` : null, r.updated ? `updated ${r.updated}` : null].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + (r.people ? `, and ${r.people} people` : "") + (r.added || r.updated || r.people ? "." : "Nothing new in that file."));
+    const r = await importPlan(trip.id, plan, addPeople, replace);
+    toast([r.added ? `Added ${r.added} to the plan` : null, r.updated ? `updated ${r.updated}` : null, r.removed ? `removed ${r.removed} old` : null].filter(Boolean).join(", ").replace(/^./, (c) => c.toUpperCase()) + (r.people ? `, and ${r.people} people` : "") + (r.added || r.updated || r.people || r.removed ? "." : "Nothing new in that file."));
     onClose();
   });
   return (
     <Sheet open onClose={onClose} title={`${updating ? "Update from" : "Import"} ${plan.title ?? "plan"}`}
-      footer={<button className="btn btn-primary w-full" disabled={busy || (!preview.create.length && !preview.update.length && !(addPeople && missing.length))} onClick={() => void run()}>{updating ? "Update the plan" : "Import"}</button>}>
+      footer={<button className="btn btn-primary w-full" disabled={busy || (!preview.create.length && !preview.update.length && !(addPeople && missing.length) && !(replace && preview.stale.length))} onClick={() => void run()}>{updating ? "Update the plan" : "Import"}</button>}>
       <ul className="space-y-1 text-[15px]">
         <li>{plan.itinerary.length} stops, {places} places to see{pins ? `, ${pins} stays with map pins` : plan.itinerary.some((b) => b.stay) ? ", stays" : ""}</li>
         <li>{plan.checklist.length} things on the packing list</li>
@@ -666,8 +676,14 @@ function ImportSheet({ plan, onClose, trip, members, items }: { plan: PlanFile |
       </ul>
       {updating ? (
         <p className="mt-4 rounded-xl bg-sunken p-3 text-[14px]">
-          <span className="font-semibold">{preview.create.length} new, {preview.update.length} updated.</span> Things already in the plan get the file&apos;s pins and details; nothing is removed, and nothing you typed is wiped.
+          <span className="font-semibold">{preview.create.length} new, {preview.update.length} updated{replace ? `, ${preview.stale.length} removed` : ""}.</span> Things already in the plan get the file&apos;s pins and details{replace ? "" : "; nothing is removed"}, and nothing you typed is wiped.
         </p>
+      ) : null}
+      {updating && preview.stale.length ? (
+        <label className="mt-3 flex items-start gap-3 rounded-xl bg-sunken p-3 text-[14px]">
+          <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-[var(--brand)]" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+          <span>Replace the itinerary: remove {preview.stale.length} stops, stays and places that aren&apos;t in this file. Packing, documents and ideas stay.</span>
+        </label>
       ) : null}
       {missing.length ? (
         <label className="mt-4 flex items-start gap-3 rounded-xl bg-sunken p-3 text-[14px]">

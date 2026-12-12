@@ -1,0 +1,143 @@
+{
+  "app": "nomadledger-plan",
+  "format": 1,
+  "title": "Sri Lanka (updated itinerary)",
+  "country": "Sri Lanka",
+  "you": "Kaarthik",
+  "people": [
+    "Kaarthik",
+    "Harish",
+    "Malavikaa",
+    "Shreevarshini",
+    "Nivetha",
+    "Arunkumaar",
+    "Harsha",
+    "Hari Varshinii",
+    "Deepthi",
+    "Gobinath",
+    "Divya"
+  ],
+  "itinerary": [
+    {
+      "base": "Colombo",
+      "checkIn": "2026-12-12",
+      "checkOut": "2026-12-14",
+      "stay": {
+        "name": "Seed Home (5 bedrooms)",
+        "address": "E.D. Dabare Mawatha, Colombo 00500",
+        "note": "Airbnb · check-in 2:00 PM Sat 12 Dec · check-out 11:00 AM Mon 14 Dec\nHost: Nishendri · +94 77 981 1064\nConfirmation: HMKQZSD8CS\nBooked for 10 guests (we're 11): confirm with the host.",
+        "pin": "https://www.google.com/maps/search/?api=1&query=6.897078037261963%2C79.88317108154297"
+      },
+      "areas": [
+        {
+          "area": "Day 1 · Sat 12 Dec",
+          "places": [
+            "07:00 · Leave Colombo Airport — airport arrival",
+            "09:00 · Reach Airbnb – Seed Home — Uber / PickMe for breakfast delivery",
+            "9–12 · Freshen up and relax — breakfast / rest",
+            "12:00 · Mall / Galle Face Hotel",
+            "Afternoon · Ring Experience Negombo — closed on Sundays",
+            "Evening · Galle Face Beach",
+            "Night · Ministry of Crab — dinner"
+          ]
+        },
+        {
+          "area": "Day 2 · Sun 13 Dec",
+          "places": [
+            "Morning · Breakfast — to be decided",
+            "Morning · Temple visit",
+            "Morning · Mosque visit",
+            "Afternoon · Lunch — to be decided",
+            "Evening · Port City"
+          ]
+        }
+      ]
+    },
+    {
+      "base": "Talpe",
+      "checkIn": "2026-12-14",
+      "checkOut": "2026-12-16",
+      "stay": {
+        "name": "The Flute Mansion",
+        "address": "Talpe 80615 (exact spot on the map)",
+        "note": "Airbnb · check-in 2:00 PM Mon 14 Dec · check-out 12:00 PM Wed 16 Dec\nHost: Tharanga · +94 77 377 2732\nConfirmation: HMC92CHX9H · 11 guests",
+        "pin": "https://www.google.com/maps/search/?api=1&query=5.9941534%2C80.294136"
+      },
+      "areas": [
+        {
+          "area": "Day 3 · Mon 14 Dec",
+          "places": [
+            "10:00 · Check out from Seed Home — depart for Thalpe",
+            "1–1:30 PM · Lunch — en route / Thalpe (need to check places)",
+            "14:00 · Check in – The Flute Mansion",
+            "Afternoon / evening · Pool party — cups, balloons, speaker, fruits"
+          ]
+        },
+        {
+          "area": "Day 4 · Tue 15 Dec",
+          "places": [
+            "Morning · Galle Fort",
+            "Morning · Lighthouse",
+            "Morning · Clock Tower",
+            "Morning · Cycling / walking — explore the town",
+            "Afternoon · Sri Sudharmalaya Buddhist Temple",
+            "Afternoon · Jewellery workshop — Galle Traditional Gems & Jewellery with Chadralal, 3600 INR",
+            "Afternoon · Sea Turtle Hatchery Centre — optional",
+            "Afternoon · Koggala Lake",
+            "Evening · Cafes on the beach — relax by the beach"
+          ]
+        }
+      ]
+    },
+    {
+      "base": "Mirissa",
+      "checkIn": "2026-12-16",
+      "checkOut": "2026-12-18",
+      "stay": {
+        "name": "Mamma Mia Mirissa (5 rooms)",
+        "address": "Kolaniya Road, Mirissa 81740",
+        "note": "Airbnb · check-in 2:00 PM Wed 16 Dec · check-out 11:00 AM Fri 18 Dec\nHost: Ingrid · +94 77 073 2287\nRooms and confirmations:\n#2 sea view, 2 guests · HM9ZRXJ555\n#4 sea view, 2 guests · HMSRTNZEB5\n#5 beachfront, 2 guests · HMTHN8ZXC9\n#11 ground floor, 2 beds, 4 guests · HMMBA23FXW\n#12 ground floor, 2 guests · HMTFX3NBZZ",
+        "pin": "https://www.google.com/maps/place/5%C2%B057'00.1%22N+80%C2%B027'10.9%22E/@5.950024,80.453032,17z/data=!3m1!4b1!4m4!3m3!8m2!3d5.950024!4d80.453032"
+      },
+      "areas": [
+        {
+          "area": "Day 5 · Wed 16 Dec",
+          "places": [
+            "12:00 · Check out from The Flute Mansion — depart for Mirissa",
+            "Afternoon · Kai Ahangama – rooftop café and bar",
+            "Afternoon · Mermaid's Kitchen — SriDelivery food app works in the south",
+            "14:00 · Check in – Mamma Mia",
+            "Evening · Parrot Rock — beach viewpoint",
+            "Evening · Snorkelling — 4–6 pm, need to enquire",
+            "Evening · Coconut Tree Hill — sunset / photos",
+            "Evening · Dulnetha Restaurant — local food, has cooking classes",
+            "Evening · Secret Beach — relax and explore"
+          ]
+        },
+        {
+          "area": "Day 6 · Thu 17 Dec",
+          "places": [
+            "Morning · Surfing in Ahangama",
+            "Morning · Shady Lane — brunch",
+            "Afternoon · Dhana's Curry Pot — local food",
+            "Afternoon · Petti Petti — restaurant / beach / pool",
+            "Afternoon · Milky Wave — gelato",
+            "Evening · No. 1 Dewmini Roti Shop — local food",
+            "Evening · Zephyr — restaurant / beach"
+          ]
+        },
+        {
+          "area": "Day 7 · Fri 18 Dec",
+          "places": [
+            "Morning · Surfing in Weligama",
+            "Morning · Breakfast / leisure — relaxed morning",
+            "11:00 · Check out from Mamma Mia — departure"
+          ]
+        }
+      ]
+    }
+  ],
+  "ideas": [],
+  "checklist": [],
+  "documents": []
+}

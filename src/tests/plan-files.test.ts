@@ -294,3 +294,22 @@ test("place search: OpenStreetMap results, cached, spaced out, fails gently", as
   const d = await searchPlaces("mirissa", null, busy, () => t);
   assert.ok(!d.ok && d.error.includes("busy"));
 });
+
+test("v18 replace the itinerary: old places go, stays, packing and documents stay", () => {
+  const oldP = parsePlanFile(readFileSync(new URL("../../docs/plans/sri-lanka-2026.json", import.meta.url), "utf8"));
+  const newP = parsePlanFile(readFileSync(new URL("../../docs/plans/sri-lanka-itinerary-v18.json", import.meta.url), "utf8"));
+  assert.ok(oldP.ok && newP.ok);
+  let n = 0;
+  const existing = planItemsFromFile(oldP.plan, () => `old-${n++}`, () => undefined).map((i) => ({ ...i, deleted: false }));
+  existing.push({ ...existing.find((i) => i.kind === "place")!, id: "gone", title: "Already removed", deleted: true });
+  let m = 0;
+  const { create, update, stale } = mergePlanItems(planItemsFromFile(newP.plan, () => `new-${m++}`, () => undefined), existing);
+  const kinds = new Set(stale.map((id) => existing.find((e) => e.id === id)!.kind));
+  assert.deepEqual([...kinds], ["place"], "only places here: the three stops and stays are in both files");
+  assert.ok(!stale.includes("gone"), "something already removed isn't removed again");
+  assert.ok(existing.filter((e) => ["pack", "doc", "idea", "note"].includes(e.kind)).every((e) => !stale.includes(e.id)));
+  assert.equal(create.length, 44);
+  assert.ok(create.every((c) => c.kind === "place" && c.parentId && c.parentId.startsWith("old-")), "new places hang off the existing stops");
+  assert.ok(create.some((c) => c.area === "Day 4 · Tue 15 Dec" && /Jewellery workshop/.test(c.title)));
+  assert.equal(update.length, 0);
+});

@@ -1,5 +1,20 @@
 # Changelog
 
+## v18 · 12 Dec 2026 · Replace the itinerary from a plan file
+
+**Run first:** nothing. No new SQL (001–016 unchanged). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.
+
+- Plan → Import or update from a plan file now has **Replace the itinerary** (off by default, shown only when the trip already has a plan and the file leaves something out). Ticked, it removes stops, stays and places that aren't in the file, after adding and updating the rest. Packing, documents, ideas and notes are never removed this way. Removed items sync as normal deletions.
+- `docs/plans/sri-lanka-itinerary-v18.json`: the updated Sri Lanka itinerary (7 days, 44 places grouped "Day 1 · Sat 12 Dec" … "Day 7 · Fri 18 Dec" under Colombo, Talpe and Mirissa, with times and notes in each place's name). Stays, hosts, pins, packing and documents are unchanged from the original file.
+## v17 · 10 Dec 2026 · Couples: a private space for two
+
+**Run first (optional):** `database/migrations/016_couples.sql`, then `database/health/health_check.sql` (expect "version 16" and "Security: couples (016)" PASS). Without it v17 runs exactly like v16.1. **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none.
+
+- People → **Couples** (owner and organisers): pick two people → **Pair them**. Unpair deletes that couple's space (it asks first).
+- Plan → **Us** (only for people in a couple): a private checklist, grouped by sections such as days. Tick, rename (tap the text), remove, add under a section or a new one, **Paste a list** (a line starting with a day, like "Friday" or "Day 2 Sunday", or ending with ":" starts a section), **Untick all**.
+- Only the two people see it: in the app (owner or organiser, as their own person) and on the trip link after date-of-birth sign-in. The owner can't open other couples' spaces.
+- Needs signal to change; the last copy stays readable offline on that phone.
+
 ## v16.1 · 10 Dec 2026 · Trips deleted on the server leave phones
 
 - A trip the server no longer has (for example, removed straight from Supabase) now leaves every phone at its next sync, with a note ("… no longer exists on the server"). Before, it stayed on the phone, and editing it could have recreated it on the server. Trips made on the phone and not yet synced are never touched. Needs migration 015 (per-trip sync); on schema 14 nothing changes.

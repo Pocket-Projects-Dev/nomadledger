@@ -9,6 +9,7 @@ import { Avatar, Money, Sheet, toast, useSubmit } from "./ui";
 import { usePersonalKeys } from "@/lib/share/personal";
 import { GuestAccessCard } from "./GuestAccess";
 import { OrganisersCard, OrganisedBy } from "./Organisers";
+import { CouplesCard, useAccountCouples } from "./Couples";
 import { isRealOwner, useTripRole } from "./TripRole";
 
 export function PeoplePanel({ trip, members, balances, pending }: {
@@ -21,6 +22,8 @@ export function PeoplePanel({ trip, members, balances, pending }: {
   const shareSynced = link && !pending.has(`trip:${trip.id}`);
   const role = useTripRole();
   const friends = members.filter((m) => !isRealOwner(m));
+  // v17: couples (migration 016). Owner and organisers pair people; hidden until 016 is run.
+  const couples = useAccountCouples(trip.id, role.meId, role.f8);
 
   useEffect(() => {
     let cancelled = false;
@@ -55,6 +58,9 @@ export function PeoplePanel({ trip, members, balances, pending }: {
       </section>
 
       {role.f8 && role.isTripOwner ? <OrganisersCard trip={trip} members={members} pending={pending} /> : null}
+      {couples.data?.enabled && couples.data.couples && !couples.data.offline ? (
+        <CouplesCard members={members} couples={couples.data.couples} post={couples.post} onCouples={couples.setCouples} />
+      ) : null}
 
       <section>
         <h2 className="display mb-2 text-[18px] font-bold">Share the trip with friends</h2>

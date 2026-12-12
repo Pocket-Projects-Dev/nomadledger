@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CoupleSpaceView, useFriendCouple } from "./Couples";
 import { CloudDownload, FileText, Lock, Route } from "lucide-react";
 import { planItemFromRow } from "@/lib/local/rows";
 import { mapsLink } from "@/lib/plan/ids";
@@ -16,7 +17,7 @@ import { VoteButton } from "./V14Bits";
 import { applyVote, sortByVotes, type Votes } from "@/lib/plan/votes";
 import { addressForTranslation, stayAddress, type DriverLangs } from "@/lib/plan/driver";
 
-type View = "itinerary" | "packing" | "docs" | "map";
+type View = "itinerary" | "packing" | "docs" | "map" | "us";
 type Check = { itemId: string; memberId: string; checked: boolean };
 type Person = { id: string; name: string; isOwner: boolean };
 
@@ -39,6 +40,11 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
   votes?: Votes; translations?: Record<string, DriverLangs>;
 }) {
   const [view, setView] = useState<View>(defaultView);
+  // v17: this friend's couple space (migration 016), once they've signed in.
+  const friendAuth = useMemo(() => (auth ? ("k" in auth ? { k: auth.k } : { s: auth.s }) : null), [auth]);
+  const couple = useFriendCouple(token, verified ? meId : null, friendAuth);
+  const coupleSpace = couple.data?.enabled ? couple.data.space : null;
+  const partnerName = coupleSpace?.partnerId ? people.find((p) => p.id === coupleSpace.partnerId)?.name ?? "Your partner" : "";
   // What the server last said (refreshed live), plus this phone's changes still waiting for signal.
   const [baseItems, setBaseItems] = useState(initialItems);
   const [baseChecks, setBaseChecks] = useState(initialChecks);
@@ -219,6 +225,7 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
 
   const views: Array<{ value: View; label: string }> = [
     { value: "itinerary", label: "Itinerary" },
+    ...(coupleSpace ? [{ value: "us" as const, label: "Us" }] : []),
     ...(packs.length || tips.length ? [{ value: "packing" as const, label: "Packing" }] : []),
     ...(stays.length || docs.length ? [{ value: "docs" as const, label: "Docs" }] : []),
     ...(live.some((i) => pinOf(i)) ? [{ value: "map" as const, label: "Map" }] : []),
@@ -275,7 +282,9 @@ export function GuestPlan({ token, tripId, tripName, meId, auth, people, items: 
       ) : null}
       <p aria-live="polite" className={msg ? "mb-3 rounded-xl border border-line bg-card p-3 text-[13px] text-owe" : "sr-only"}>{msg ?? ""}</p>
 
-      {view === "itinerary" || views.length === 1 ? (
+      {view === "us" && coupleSpace ? (
+        <CoupleSpaceView title={`${partnerName} & you`} space={coupleSpace} offline={couple.data?.offline} send={couple.send} onSpace={couple.setSpace} />
+      ) : view === "itinerary" || views.length === 1 ? (
         <div className="space-y-3">
           {route ? <a className="btn btn-quiet w-full" href={route} target="_blank" rel="noreferrer"><Route size={16} /> The whole route in Google Maps</a> : null}
           <TripCalendarButton tripName={tripName} stops={bases} stayOf={stayOf} save={saveTextFile} />

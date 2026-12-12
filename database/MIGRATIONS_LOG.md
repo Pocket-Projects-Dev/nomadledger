@@ -33,3 +33,4 @@ Run `database/health/health_check.sql` in the SQL Editor after every migration, 
 - **PASS / INFO**: fine
 
 `database/health/maintenance.sql` is optional housekeeping; you never have to run it.
+| 016_couples.sql | **Optional** (v17 runs without it). Couples: trip_couples, couple_members (one couple per person per trip), couple_items; all server-only. Functions (service role only): nl_account_member, nl_trip_by_token, nl_couples_list, nl_couple_pair, nl_couple_unpair, nl_couple_space, nl_couple_change. Schema 16 | [ ] |

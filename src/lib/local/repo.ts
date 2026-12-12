@@ -477,7 +477,7 @@ export async function setPlanItemDone(tripId: string, itemId: string, done: bool
 }
 
 /** Adds a whole plan file to a trip: people who aren't in it yet (if asked), then every item. */
-export async function importPlan(tripId: string, plan: PlanFile, addPeople: boolean): Promise<{ added: number; updated: number; people: number }> {
+export async function importPlan(tripId: string, plan: PlanFile, addPeople: boolean, replaceItinerary = false): Promise<{ added: number; updated: number; people: number; removed: number }> {
   const db = getDb();
   let members = await db.members.where("tripId").equals(tripId).toArray();
   let match = matchPeople(plan, members);
@@ -490,14 +490,16 @@ export async function importPlan(tripId: string, plan: PlanFile, addPeople: bool
   const existing = await db.planItems.where("tripId").equals(tripId).toArray();
   const start = existing.reduce((m, x) => Math.max(m, x.position + 1), 0);
   const fileItems = planItemsFromFile(plan, () => uuidv7(), (n) => match.byName.get(n.trim().toLowerCase()));
-  const { create, update } = mergePlanItems(fileItems, existing);
+  const { create, update, stale } = mergePlanItems(fileItems, existing);
+  const removed = replaceItinerary ? stale : [];
   const byId = new Map(existing.map((x) => [x.id, x]));
   const now = stamp();
   await commit([
     ...create.map((it) => ({ entity: "planitem" as const, row: { ...it, tripId, position: start + it.position, addedBy: null, version: 0, deleted: false, createdAt: now, updatedAt: now } })),
     ...update.map(({ id, patch }) => ({ entity: "planitem" as const, row: { ...byId.get(id)!, ...patch, updatedAt: now } })),
+    ...removed.map((id) => ({ entity: "planitem" as const, row: { ...byId.get(id)!, deleted: true, updatedAt: now } })),
   ]);
-  return { added: create.length, updated: update.length, people };
+  return { added: create.length, updated: update.length, people, removed: removed.length };
 }
 
 /* ---------- friends' "I've paid" claims ---------- */

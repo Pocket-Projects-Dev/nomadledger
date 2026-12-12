@@ -124,11 +124,13 @@ export function mergePlanItems(fileItems: FileItem[], existing: Existing[]) {
   const idFor = new Map<string, string>(); // file id → id it ends up with
   const create: FileItem[] = [];
   const update: Array<{ id: string; patch: Partial<LocalPlanItem> }> = [];
+  const matched = new Set<string>(); // existing items the file names
   for (const f of fileItems) {
     const parentId = f.parentId ? idFor.get(f.parentId) ?? f.parentId : null;
     const hit = have.get(keyOf(f.kind, f.title, f.parentId ? fileBaseTitle.get(f.parentId) ?? null : null));
     if (!hit) { idFor.set(f.id, f.id); create.push({ ...f, parentId }); continue; }
     idFor.set(f.id, hit.id);
+    matched.add(hit.id);
     if (hit.deleted) continue; // removed on purpose: leave it removed
     const patch: Partial<LocalPlanItem> = {};
     const fields = ["note", "url", "area", "startsOn", "endsOn", "lat", "lng"] as const;
@@ -139,6 +141,9 @@ export function mergePlanItems(fileItems: FileItem[], existing: Existing[]) {
     if (f.assigneeIds.length && JSON.stringify(f.assigneeIds) !== JSON.stringify(hit.assigneeIds ?? [])) patch.assigneeIds = f.assigneeIds;
     if (Object.keys(patch).length) update.push({ id: hit.id, patch });
   }
-  return { create, update };
+  // v18 "replace the itinerary": stops, stays and places the file doesn't name. Packing, documents,
+  // ideas and notes are never removed this way.
+  const stale = existing.filter((x) => !x.deleted && (x.kind === "base" || x.kind === "stay" || x.kind === "place") && !matched.has(x.id)).map((x) => x.id);
+  return { create, update, stale };
 }
 

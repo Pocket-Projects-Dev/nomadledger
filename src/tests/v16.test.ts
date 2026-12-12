@@ -60,3 +60,40 @@ test("lostTrips: which trips leave the phone (v16.1)", () => {
   assert.deepEqual(r.map((x) => [x.trip.id, x.why]), [["own-gone", "deleted"], ["v14-gone", "deleted"], ["organised", "removed"]]);
   assert.deepEqual(lostTrips(trips, trips.map((t) => t.id), me), []);
 });
+
+import { cleanChange, groupBySection, nextPosition, parseCoupleList } from "../lib/couples.ts";
+test("couples: pasted list becomes day sections and items (v17)", () => {
+  const r = parseCoupleList("Friday - airport dress\nSaturday - 5am reach\nNight dress 1\n\nDay 2 sunday -\nBeachless dress 2\nDay 3 Monday-  talpe mansion\n- Swim dress one,two (pool party)\nPacking:\n1. Sunscreen");
+  assert.deepEqual(r, [
+    { section: "Friday", title: "airport dress" },
+    { section: "Saturday", title: "5am reach" },
+    { section: "Saturday", title: "Night dress 1" },
+    { section: "Day 2 Sunday", title: "Beachless dress 2" },
+    { section: "Day 3 Monday", title: "talpe mansion" },
+    { section: "Day 3 Monday", title: "Swim dress one,two (pool party)" },
+    { section: "Packing", title: "Sunscreen" },
+  ]);
+  assert.deepEqual(parseCoupleList("just a thing"), [{ section: "", title: "just a thing" }]);
+  assert.equal(parseCoupleList("Saturdays are fun")[0].section, "", "a word that merely starts like a day isn't a section");
+});
+test("couples: grouping keeps first-seen section order; new items land at the end of their section", () => {
+  const items = [
+    { id: "a", section: "Fri", title: "1", done: false, position: 0 },
+    { id: "b", section: "Sat", title: "2", done: false, position: 10 },
+    { id: "c", section: "Fri", title: "3", done: false, position: 5 },
+  ];
+  assert.deepEqual(groupBySection(items).map((g) => [g.section, g.items.map((i) => i.id)]), [["Fri", ["a", "c"]], ["Sat", ["b"]]]);
+  const p = nextPosition(items, "Fri");
+  assert.ok(p > 5 && p < 10);
+  assert.equal(nextPosition(items, "Sun"), 20);
+});
+test("couples: server accepts only well-formed changes", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  assert.deepEqual(cleanChange({ op: "save", id, section: " Day 1 ", title: " Dress ", done: true, position: 3.7 }), { op: "save", id, section: "Day 1", title: "Dress", done: true, position: 3 });
+  assert.equal(cleanChange({ op: "save", id, title: "", done: false }), null);
+  assert.equal(cleanChange({ op: "save", id: "nope", title: "x", done: false }), null);
+  assert.equal(cleanChange({ op: "delete", id: "nope" }), null);
+  assert.equal(cleanChange({ op: "drop_table" }), null);
+  assert.equal(cleanChange({ op: "add_many", items: Array.from({ length: 301 }, () => ({ id, title: "x" })) }), null);
+  assert.equal(cleanChange({ op: "save", id, title: "x".repeat(500), done: false })!.op, "save");
+});
