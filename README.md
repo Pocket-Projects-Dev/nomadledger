@@ -30,7 +30,7 @@ Trip expenses that work with no signal. You log what's spent, the app splits it,
 | Path | What it is |
 | --- | --- |
 | `database/migrations/` | SQL to paste into Supabase, in number order |
-| `database/health/` | Read-only health check to run in Supabase any time |
+| `database/health/` | Read-only checks to run in Supabase any time: `health_check.sql` (setup) and `check_payments.sql` (one trip's payments: duplicates, ledger, balances) |
 | `src/lib/money`, `src/lib/ledger` | Money maths and splitting (pure, tested) |
 | `src/lib/sync` | Outbox rules, sync engine, shared contract |
 | `src/lib/local` | The on-device database and every write the app makes |

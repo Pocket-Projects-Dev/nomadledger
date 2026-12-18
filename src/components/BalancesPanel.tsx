@@ -9,6 +9,7 @@ import type { TripSummary } from "@/lib/ledger/summary";
 import type { LocalClaim, LocalMember, LocalSettlement, LocalTrip } from "@/lib/local/types";
 import { formatMoney, parseAmount, toDecimalString } from "@/lib/money/money";
 import { buildUpiLink } from "@/lib/upi";
+import { likelyDuplicates, sameRecentPayment } from "@/lib/ledger/payments";
 import { Avatar, Empty, Money, RollingMoney, Segmented, Sheet, haptic, toast, useSubmit } from "./ui";
 
 type Pending = { from: string; to: string; amount: bigint };
@@ -17,6 +18,9 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
   trip: LocalTrip; members: LocalMember[]; allMembers: LocalMember[]; settlements: LocalSettlement[]; claims: LocalClaim[]; summary: TripSummary;
 }) {
   const [settle, setSettle] = useState<Pending | null>(null);
+  const [deciding, setDeciding] = useState<string | null>(null); // a claim being confirmed or declined: one tap only
+  const dupes = likelyDuplicates(settlements);
+  const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const member = (id: string) => allMembers.find((m) => m.id === id);
   const label = (id: string) => (member(id)?.isOwner ? "You" : member(id)?.displayName ?? "Someone");
   const paid = settlements.filter((s) => !s.deleted).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -58,7 +62,15 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
           <h2 className="display mb-1 text-[18px] font-bold">Did this arrive?</h2>
           <p className="mb-2 text-[13px] text-muted">Friends marked these as paid from their page. Check your UPI app or bank, then confirm.</p>
           <ul className="space-y-2">
-            {claims.map((c) => (
+            {claims.map((c, i) => {
+              const already = sameRecentPayment(settlements, c.fromMemberId, c.toMemberId, BigInt(c.amount), Date.now());
+              const twin = claims.slice(0, i).some((x) => x.fromMemberId === c.fromMemberId && x.toMemberId === c.toMemberId && x.amount === c.amount);
+              const decide = (run: () => Promise<unknown>) => {
+                if (deciding) return;
+                setDeciding(c.id);
+                void run().finally(() => setDeciding(null));
+              };
+              return (
               <li key={c.id} className="card border-[var(--accent)] p-3">
                 <p className="text-[15px]">
                   <span className="font-semibold">{plainName(c.fromMemberId)}</span> says they paid {member(c.toMemberId)?.isOwner ? "you" : plainName(c.toMemberId)}{" "}
@@ -68,16 +80,23 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
                   {methodLabel(c.method)} · {new Date(c.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                   {c.note ? ` · ${c.note}` : ""}
                 </p>
+                {twin && !already ? (
+                  <p className="mt-1 text-[13px] text-owe">Same person and amount as the one above, probably sent twice. Confirm only one.</p>
+                ) : null}
+                {already ? (
+                  <p className="mt-1 text-[13px] text-owe">
+                    Already recorded {when(already.createdAt)}: the same amount from {plainName(c.fromMemberId)}. Only confirm if this is a second payment.
+                  </p>
+                ) : null}
                 <div className="mt-2 grid grid-cols-2 gap-2">
-                  <button className="btn btn-primary min-h-[38px] text-[14px]" onClick={() => {
-                    void acceptClaim(c.id).then(() => { haptic(20); toast("Payment confirmed", { label: "Undo", run: () => void reopenClaim(c.id) }); });
-                  }}>It arrived</button>
-                  <button className="btn btn-quiet min-h-[38px] text-[14px]" onClick={() => {
-                    void declineClaim(c.id).then(() => toast("Marked as not received", { label: "Undo", run: () => void reopenClaim(c.id) }));
-                  }}>Not received</button>
+                  <button className="btn btn-primary min-h-[38px] text-[14px]" disabled={!!deciding} onClick={() => decide(() =>
+                    acceptClaim(c.id).then((id) => { if (!id) return; haptic(20); toast("Payment confirmed", { label: "Undo", run: () => void reopenClaim(c.id) }); }))}>It arrived</button>
+                  <button className="btn btn-quiet min-h-[38px] text-[14px]" disabled={!!deciding} onClick={() => decide(() =>
+                    declineClaim(c.id).then(() => toast("Marked as not received", { label: "Undo", run: () => void reopenClaim(c.id) })))}>Not received</button>
                 </div>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
       ) : null}
@@ -117,7 +136,7 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
           <button className="btn btn-quiet mt-3 w-full" onClick={() => void shareAll()}><Share2 size={16} /> Send everyone their amounts</button>
         ) : null}
         {trip.simplifyDebts && summary.transfers.length > 0 ? (
-          <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Everyone ends up exactly where their own balance says.</p>
+          <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Recording a payment only changes its own line; new or edited expenses can still change who pays whom. Everyone ends up exactly where their own balance says.</p>
         ) : null}
       </section>
 
@@ -148,7 +167,12 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
               <li key={s.id} className="card flex items-center gap-3 p-3 text-[14px]">
                 <span className="flex-1">
                   {label(s.fromMemberId)} paid {label(s.toMemberId)} · <Money minor={s.amount} currency={trip.baseCurrency} className="font-semibold" />
-                  <span className="block text-[12px] text-muted">{methodLabel(s.method)} · {s.localDate}</span>
+                  <span className="block text-[12px] text-muted">{methodLabel(s.method)} · {Number.isNaN(Date.parse(s.createdAt)) ? s.localDate : when(s.createdAt)}{s.note ? ` · ${s.note}` : ""}</span>
+                  {dupes.has(s.id) ? (
+                    <span className="mt-1 block text-[12px] font-semibold text-owe">
+                      Recorded twice? The same payment is also logged {when(dupes.get(s.id)!.createdAt)}. If it was only paid once, remove one.
+                    </span>
+                  ) : null}
                 </span>
                 <button
                   className="grid size-9 place-items-center rounded-lg text-muted"
@@ -166,14 +190,14 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
         </section>
       ) : null}
 
-      <SettleSheet pending={settle} onClose={() => setSettle(null)} trip={trip} members={allMembers} />
+      <SettleSheet pending={settle} onClose={() => setSettle(null)} trip={trip} members={allMembers} settlements={settlements} />
     </div>
   );
 }
 
 const methodLabel = (m: LocalSettlement["method"]) => ({ upi: "UPI", cash: "Cash", bank: "Bank transfer", other: "Other" })[m];
 
-function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | null; onClose: () => void; trip: LocalTrip; members: LocalMember[] }) {
+function SettleSheet({ pending, onClose, trip, members, settlements }: { pending: Pending | null; onClose: () => void; trip: LocalTrip; members: LocalMember[]; settlements: LocalSettlement[] }) {
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState<LocalSettlement["method"]>("upi");
   const [qr, setQr] = useState<string | null>(null);
@@ -209,6 +233,7 @@ function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | n
     link: trip.shareToken ? guestLink(window.location.origin, trip.shareToken, from.id) : null,
   }) + (to.upiId && !trip.shareToken ? `\nUPI: ${to.upiId}` : "");
   const over = minor > pending.amount;
+  const already = minor > 0n ? sameRecentPayment(settlements, pending.from, pending.to, minor, Date.now()) : undefined;
 
   const record = () => submit(async () => {
     if (minor <= 0n || !pending) return;
@@ -224,7 +249,12 @@ function SettleSheet({ pending, onClose, trip, members }: { pending: Pending | n
       <label className="label" htmlFor="settle-amount">Amount ({trip.baseCurrency})</label>
       <input id="settle-amount" className="field num text-[20px] font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
       {minor > 0n && minor < pending.amount ? <p className="mt-1 text-[13px] text-muted">Partial payment. The rest stays as a balance.</p> : null}
-      {over ? <p className="mt-1 text-[13px] text-owe">That&apos;s {formatMoney(minor - pending.amount, trip.baseCurrency)} more than owed. The extra flips the balance the other way.</p> : null}
+      {over ? <p className="mt-1 text-[13px] text-owe">That&apos;s {formatMoney(minor - pending.amount, trip.baseCurrency)} more than this line. {trip.simplifyDebts ? <>The extra is passed on to whoever {from.isOwner ? "you" : from.displayName} still owe{from.isOwner ? "" : "s"}, or comes back.</> : "The extra flips the balance the other way."}</p> : null}
+      {already ? (
+        <p className="mt-2 rounded-xl bg-sunken p-3 text-[13px] text-owe">
+          Already recorded {new Date(already.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: {from.isOwner ? "you" : from.displayName} paid {to.isOwner ? "you" : to.displayName} this exact amount. Only record it again if it&apos;s a second payment.
+        </p>
+      ) : null}
 
       <p className="label mt-4">How</p>
       <Segmented label="Payment method" value={method} onChange={setMethod} options={[{ value: "upi", label: "UPI" }, { value: "cash", label: "Cash" }, { value: "bank", label: "Bank" }, { value: "other", label: "Other" }]} />

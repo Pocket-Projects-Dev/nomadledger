@@ -10,6 +10,7 @@ import { buildBackup, type Backup } from "./backup";
 import type { SplitSpec } from "../ledger/split";
 import type { LocalPlanCheck, LocalPlanItem } from "./types";
 import { planCheckId } from "../plan/ids";
+import { settlementForClaim, settlementIdForClaim } from "../ledger/payments";
 import { matchPeople, mergePlanItems, planItemsFromFile, type PlanFile } from "../plan/import";
 import type { FxMethod, LocalClaim, LocalExpense, LocalMember, LocalSettlement, LocalTopup, LocalTrip, LocalWallet } from "./types";
 
@@ -504,22 +505,24 @@ export async function importPlan(tripId: string, plan: PlanFile, addPeople: bool
 
 /* ---------- friends' "I've paid" claims ---------- */
 
-/** Confirm a friend's claim: records the payment and marks the claim accepted, in one go. */
+/**
+ * Confirm a friend's claim: records the payment and marks the claim accepted, in one go.
+ * The check and the writes share one transaction, and the payment's id comes from the claim's, so
+ * a double tap or a second phone can't record the same money twice (v19).
+ */
 export async function acceptClaim(claimId: string): Promise<string | null> {
   const db = getDb();
-  const c = await db.claims.get(claimId);
-  if (!c || c.status !== "pending") return null;
-  const now = stamp();
-  const settlement: LocalSettlement = {
-    id: uuidv7(), tripId: c.tripId, fromMemberId: c.fromMemberId, toMemberId: c.toMemberId, amount: c.amount,
-    method: c.method, note: c.note ? `Confirmed: ${c.note}`.slice(0, 200) : "Confirmed from their page",
-    localDate: todayLocal(), version: 0, deleted: false, createdAt: now, updatedAt: now,
-  };
-  await commit([
-    { entity: "settlement", row: settlement },
-    { entity: "claim", row: { ...c, status: "accepted", settlementId: settlement.id, updatedAt: stamp() } },
-  ]);
-  return settlement.id;
+  return db.transaction("rw", [db.trips, db.members, db.expenses, db.settlements, db.claims, db.wallets, db.topups, db.planItems, db.planChecks, db.outbox], async () => {
+    const c = await db.claims.get(claimId);
+    if (!c || c.status !== "pending") return null;
+    const existing = await db.settlements.get(settlementIdForClaim(c.id));
+    const settlement = settlementForClaim(c, existing, stamp(), todayLocal());
+    await commit([
+      { entity: "settlement", row: settlement },
+      { entity: "claim", row: { ...c, status: "accepted", settlementId: settlement.id, updatedAt: stamp() } },
+    ]);
+    return settlement.id;
+  });
 }
 
 export async function declineClaim(claimId: string): Promise<void> {

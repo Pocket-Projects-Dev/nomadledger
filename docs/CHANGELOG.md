@@ -1,5 +1,15 @@
 # Changelog
 
+## v19 · 18 Dec 2026 · Settle-up that stays put, and no money counted twice
+
+**Run first:** nothing. No new SQL (001–016 unchanged). **Optional, read-only:** `database/health/check_payments.sql` (duplicates, server-ledger check, everyone's balance for one trip). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.
+
+- **Fewest payments no longer reshuffles.** The plan is made from expenses and card top-ups only; each recorded payment, oldest first, only shrinks its own line. Paying a line, in full or in part, never changes anyone else's line. Before, the greedy match re-ran on what was left after every payment, so one person paying could move someone else to a different person or amount (each person's own balance never moved; who they were told to pay did). New or edited expenses still re-plan.
+- Paying more than a line, or paying the wrong person: the extra is passed on (the person who got it pays whoever the payer still owes), any rest comes back. Only the payer's and receiver's lines change.
+- The same plan is used everywhere: Balances, friends' pages, the "I've paid" check, reminders, Close the trip. First open after updating can show a different set of lines once; from then on they hold still.
+- **A claim confirmed twice counts once.** "It arrived" checks and writes in one transaction, the payment's id comes from the claim's id (same on every phone, so you and an organiser confirming the same claim land on one record), and the buttons take one tap.
+- **Double-recorded payments are caught:** recording the same people and amount again within a day warns first; Balances → Payments recorded flags "Recorded twice?" with the time of the other one (remove one with the bin); a claim matching a payment already recorded, or sent twice, says so. Payments now show the time and note.
+- Balances themselves, expenses, nl_apply_op and the ledger are untouched.
 ## v18 · 12 Dec 2026 · Replace the itinerary from a plan file
 
 **Run first:** nothing. No new SQL (001–016 unchanged). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.

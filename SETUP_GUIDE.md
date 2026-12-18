@@ -186,6 +186,7 @@ Follow `docs/UPDATING.md`: run any new migration and the health check in Supabas
 | A friend sees "hasn't added your date of birth" | Not typed yet, or typed before a secret key change | People → Friends' sign-in → type it (again) |
 | A friend is locked out | Too many wrong tries | People → Friends' sign-in → **Unlock** |
 | Domain still shows GoDaddy page | Parked A record still there | Delete it in GoDaddy DNS |
+| Balances look wrong, or a payment seems counted twice | A payment recorded twice (two phones, or a claim plus a manual record) | Balances → Payments recorded: anything flagged "Recorded twice?" → bin icon on the extra one. To double-check on the server, run `database/health/check_payments.sql` (read-only) |
 
 
 ## Organisers (optional, v15)
