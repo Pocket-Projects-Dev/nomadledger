@@ -13,6 +13,23 @@ export type CoupleChange =
   | { op: "add_many"; items: Array<{ id: string; section: string; title: string; position: number }> }
   | { op: "clear_done" };
 
+/** Each person's partner, both ways, for couples of two. */
+export function partnersOf(couples: Couple[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const c of couples) if (c.members.length === 2) { const [a, b] = c.members; out[a] = b; out[b] = a; }
+  return out;
+}
+
+/** Couples from couple_members rows, as the server reads them. */
+export function couplesFromRows(rows: Array<{ couple_id: string; member_id: string }>): Couple[] {
+  const by = new Map<string, string[]>();
+  for (const r of rows) by.set(r.couple_id, [...(by.get(r.couple_id) ?? []), r.member_id]);
+  return [...by.entries()].map(([id, members]) => ({ id, members: members.sort() }));
+}
+
+/** Where a phone keeps the trip's couples, so "who pays whom" is the same offline (v20). */
+export const couplesKey = (tripId: string) => `couples:${tripId}`;
+
 export const SECTION_MAX = 60;
 export const TITLE_MAX = 140;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

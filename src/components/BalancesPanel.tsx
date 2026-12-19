@@ -136,7 +136,7 @@ export function BalancesPanel({ trip, members, allMembers, settlements, claims, 
           <button className="btn btn-quiet mt-3 w-full" onClick={() => void shareAll()}><Share2 size={16} /> Send everyone their amounts</button>
         ) : null}
         {trip.simplifyDebts && summary.transfers.length > 0 ? (
-          <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Recording a payment only changes its own line; new or edited expenses can still change who pays whom. Everyone ends up exactly where their own balance says.</p>
+          <p className="mt-2 text-[12px] text-muted">Debts are combined into the fewest payments. Only people who still owe pay, and only people who are still owed receive. Partners pay each other first. Recording a payment only changes its own line; new or edited expenses can still change who pays whom.</p>
         ) : null}
       </section>
 
@@ -249,7 +249,7 @@ function SettleSheet({ pending, onClose, trip, members, settlements }: { pending
       <label className="label" htmlFor="settle-amount">Amount ({trip.baseCurrency})</label>
       <input id="settle-amount" className="field num text-[20px] font-semibold" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
       {minor > 0n && minor < pending.amount ? <p className="mt-1 text-[13px] text-muted">Partial payment. The rest stays as a balance.</p> : null}
-      {over ? <p className="mt-1 text-[13px] text-owe">That&apos;s {formatMoney(minor - pending.amount, trip.baseCurrency)} more than this line. {trip.simplifyDebts ? <>The extra is passed on to whoever {from.isOwner ? "you" : from.displayName} still owe{from.isOwner ? "" : "s"}, or comes back.</> : "The extra flips the balance the other way."}</p> : null}
+      {over ? <p className="mt-1 text-[13px] text-owe">That&apos;s {formatMoney(minor - pending.amount, trip.baseCurrency)} more than this line. {trip.simplifyDebts ? "The other lines adjust to the extra." : "The extra flips the balance the other way."}</p> : null}
       {already ? (
         <p className="mt-2 rounded-xl bg-sunken p-3 text-[13px] text-owe">
           Already recorded {new Date(already.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}: {from.isOwner ? "you" : from.displayName} paid {to.isOwner ? "you" : to.displayName} this exact amount. Only record it again if it&apos;s a second payment.

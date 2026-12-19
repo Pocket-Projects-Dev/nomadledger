@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
 import { summarise } from "@/lib/ledger/summary";
+import { couplesFromRows, partnersOf } from "@/lib/couples";
 import { topupTransfers } from "@/lib/ledger/wallets";
 import { topupFromRow, walletFromRow } from "@/lib/local/rows";
 import { CLAIM_LIMITS, validateClaim } from "@/lib/share/claims";
@@ -43,10 +44,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     admin.from("wallets").select("*").eq("trip_id", tripRow.id), // none before migration 006
     admin.from("topups").select("*").eq("trip_id", tripRow.id).eq("deleted", false),
   ]);
+  const { data: cm } = await admin.from("couple_members").select("couple_id, member_id").eq("trip_id", tripRow.id); // none before 016
   const trip = tripFromRow(tripRow);
   const members = (m ?? []).map(memberFromRow);
   const summary = summarise(trip, members, (e ?? []).map(expenseFromRow), (s ?? []).map(settlementFromRow),
-    topupTransfers((tu ?? []).map(topupFromRow), (w ?? []).map(walletFromRow)));
+    topupTransfers((tu ?? []).map(topupFromRow), (w ?? []).map(walletFromRow)),
+    partnersOf(couplesFromRows((cm ?? []) as Array<{ couple_id: string; member_id: string }>)));
   const check = validateClaim({
     fromId: from, toId: to, amount, currency: trip.baseCurrency,
     memberIds: new Set(members.filter((x) => !x.deleted).map((x) => x.id)), transfers: summary.transfers,

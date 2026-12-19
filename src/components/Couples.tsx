@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Heart, ListPlus, Trash2, X } from "lucide-react";
 import { TickButton } from "./PlanBits";
 import { toast, useOnline, useSubmit } from "./ui";
-import { groupBySection, nextPosition, parseCoupleList, type Couple, type CoupleChange, type CoupleItem, type CoupleSpace } from "@/lib/couples";
+import { couplesKey, groupBySection, nextPosition, parseCoupleList, type Couple, type CoupleChange, type CoupleItem, type CoupleSpace } from "@/lib/couples";
+import { setMeta } from "@/lib/local/db";
 import type { LocalMember } from "@/lib/local/types";
 
 /* ------------------------------------------------------------------ data */
@@ -56,11 +57,14 @@ function useCoupleData(key: string | null, load: () => Promise<Loaded>, deps: un
 export function useAccountCouples(tripId: string, meId: string | null, enabled: boolean) {
   const r = useCoupleData(enabled && meId ? `${tripId}:${meId}` : null, async () => {
     const j = await getJson(`/api/couples?trip=${tripId}`);
-    return { enabled: j.enabled === true, space: (j.space as CoupleSpace | null) ?? null, couples: (j.couples as Couple[] | undefined) ?? [] };
+    const couples = (j.couples as Couple[] | undefined) ?? [];
+    if (j.enabled === true) void setMeta(couplesKey(tripId), couples); // who pays whom uses it (v20)
+    return { enabled: j.enabled === true, space: (j.space as CoupleSpace | null) ?? null, couples };
   }, [tripId]);
   const post = async (body: Record<string, unknown>) => getJson("/api/couples", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trip: tripId, ...body }) });
   const send: Sender = async (change) => { const j = await post({ action: "change", change }); return j.space as CoupleSpace; };
-  return { ...r, post, send };
+  const setCouples = (c: Couple[]) => { r.setCouples(c); void setMeta(couplesKey(tripId), c); };
+  return { ...r, setCouples, post, send };
 }
 
 /** For a friend on the trip link (signed in with their date of birth). */

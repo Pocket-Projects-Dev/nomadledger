@@ -5,6 +5,7 @@ import { ChevronLeft, CloudOff, Pencil, Plus, Search, X } from "lucide-react";
 import { getDb, getMeta, setMeta } from "@/lib/local/db";
 import { duplicateExpense, refreshRates, setExpenseDeleted, todayLocal, updateTrip } from "@/lib/local/repo";
 import { summarise } from "@/lib/ledger/summary";
+import { couplesKey, partnersOf, type Couple } from "@/lib/couples";
 import { prefetchRates } from "@/lib/fx/client";
 import type { LocalExpense, LocalTrip } from "@/lib/local/types";
 import { COMMON_CURRENCIES } from "@/lib/money/currencies";
@@ -81,10 +82,22 @@ export function TripView({ tripId }: { tripId: string }) {
   const members = useMemo(() => (data?.members ?? []).filter((m) => !m.deleted), [data]);
   const days = useMemo(() => daySummaries(data?.expenses ?? []), [data?.expenses]);
   const tripRecap = useMemo(() => (data?.trip ? recap(data.trip, data.members, data.expenses, data.planItems, data.planChecks, todayLocal()) : null), [data]);
+  // Couples settle with each other first (v20). Kept on the phone so the plan is the same offline.
+  const couples = useLiveQuery(() => getMeta<Couple[]>(couplesKey(tripId)), [tripId]);
+  useEffect(() => {
+    if (!online) return;
+    let live = true;
+    fetch(`/api/couples?trip=${tripId}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live && j?.enabled === true && Array.isArray(j.couples)) void setMeta(couplesKey(tripId), j.couples); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [online, tripId]);
+  const partners = useMemo(() => partnersOf(couples ?? []), [couples]);
   const summary = useMemo(() => {
     if (!data?.trip) return null;
-    return summarise(data.trip, data.members, data.expenses, data.settlements, topupTransfers(data.topups, data.wallets));
-  }, [data]);
+    return summarise(data.trip, data.members, data.expenses, data.settlements, topupTransfers(data.topups, data.wallets), partners);
+  }, [data, partners]);
 
   // Warm the rate cache for this trip's currencies while there's signal.
   useEffect(() => {

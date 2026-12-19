@@ -1,5 +1,15 @@
 # Changelog
 
+## v20 · 19 Dec 2026 · Nobody who's owed money is asked to pay
+
+**Run first:** nothing. No new SQL (001–016 unchanged; uses the couples from 016). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.
+
+- Who pays whom is planned on what each person still owes or is owed right now, so only people who owe pay and only people who are owed receive. v19's "pass it on" lines (you paying Harish while others pay you) are gone.
+- Partners pay each other first: if your partner (People → Couples) is owed money, you pay them, up to what they're owed.
+- Otherwise you pay the person the expenses send you to, up to what they're still owed; anything left is matched in member order. Each step fills in a fixed order that payments can't change, so recording a payment on a line, in full or in part, still only shrinks that line. New or edited expenses still re-plan.
+- Lines are listed by who receives, so everyone paying the same person sits together.
+- Same plan everywhere: Balances, friends' pages, the "I've paid" check, reminders. The app keeps the trip's couples on the phone so the plan is the same offline.
+- Paying more than a line: the other lines adjust to it.
 ## v19 · 18 Dec 2026 · Settle-up that stays put, and no money counted twice
 
 **Run first:** nothing. No new SQL (001–016 unchanged). **Optional, read-only:** `database/health/check_payments.sql` (duplicates, server-ledger check, everyone's balance for one trip). **Files to delete by hand:** none. **Vercel:** nothing new. **Packages:** none; package-lock.json unchanged.

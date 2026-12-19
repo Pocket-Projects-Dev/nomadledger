@@ -8,6 +8,7 @@ import QRCode from "qrcode";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { expenseFromRow, memberFromRow, settlementFromRow, tripFromRow } from "@/lib/local/rows";
 import { summarise } from "@/lib/ledger/summary";
+import { couplesFromRows, partnersOf } from "@/lib/couples";
 import { topupTransfers } from "@/lib/ledger/wallets";
 import { topupFromRow, walletFromRow } from "@/lib/local/rows";
 import { formatMoney, toDecimalString } from "@/lib/money/money";
@@ -80,6 +81,8 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
     // 👍 on ideas (none before migration 014: an error here just means no votes).
     admin.from("idea_votes").select("item_id, member_id, created_at").eq("trip_id", tripRow.id).eq("voted", true).order("created_at", { ascending: true }),
   ]);
+  // Couples settle with each other first (none before migration 016: an error here just means none).
+  const { data: cm } = await admin.from("couple_members").select("couple_id, member_id").eq("trip_id", tripRow.id);
   const wallets = (w ?? []).map(walletFromRow);
   const topups = (tu ?? []).map(topupFromRow);
   const pendingClaims = (c ?? []) as Array<{ from_member_id: string; to_member_id: string; amount: number | string }>;
@@ -88,7 +91,7 @@ export default async function GuestPage({ params, searchParams }: { params: Prom
   const members = allMembers.filter((x) => !x.deleted);
   const expenses = (e ?? []).map(expenseFromRow);
   const settlements = (s ?? []).map(settlementFromRow);
-  const sum = summarise(trip, allMembers, expenses, settlements, topupTransfers(topups, wallets));
+  const sum = summarise(trip, allMembers, expenses, settlements, topupTransfers(topups, wallets), partnersOf(couplesFromRows((cm ?? []) as Array<{ couple_id: string; member_id: string }>)));
   const cardSpent = (id: string) => expenses.filter((x) => x.walletId === id).reduce((a, x) => a + BigInt(x.baseAmount), 0n);
   const name = (id: string) => allMembers.find((x) => x.id === id)?.displayName ?? "Someone";
   const money = (v: bigint) => formatMoney(v, trip.baseCurrency);
